@@ -9,6 +9,10 @@ For full details, click a specific version.
 
 ## 0.7.0 (In Progress)
 
+### 0.7.0a2 (Staging)
+
+- Additional `E2EE/DAVE Protocol Required` voice close code.
+
 ### 0.7.0a1 (February 21st, 2026)
 
 - Additional task manager/handler.

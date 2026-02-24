@@ -54,6 +54,8 @@ class CloseCode(IntEnum):
     """Server crashed. Resume required."""
     UNKNOWN_ENCRYPTION_MODE      = 4016
     """Client sent an unrecognized encryption method."""
+    E2EE_DAVE_PROTOCOL_REQUIRED  = 4017
+    """Client must support E2EE via DAVE to join the channel."""
     BAD_REQUEST                  = 4020
     """Client send a malformed request."""
     DISCONNECTED_RATE_LIMITED    = 4021
