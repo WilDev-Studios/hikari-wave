@@ -420,5 +420,3 @@ class VoiceGateway:
             log_exception(e)
             await self.__signal(e)
             return
-
-        logger.debug(f"Set speaking state to {state}")

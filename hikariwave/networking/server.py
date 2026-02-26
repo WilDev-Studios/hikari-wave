@@ -188,7 +188,6 @@ class VoiceServer:
         external_ip: str = data[8:72].split(b"\x00", 1)[0].decode("ascii")
         external_port: int = struct.unpack("!H", data[72:74])[0]
 
-        logger.debug(f"External address discovered: ({external_ip}:{external_port})")
         return external_ip, external_port
 
     def _rtp_packet(self, data: bytes) -> None:

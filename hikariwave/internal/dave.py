@@ -92,17 +92,13 @@ class DAVEManager:
         if self._protocol_version > 0:
             if self._session:
                 self._session.reinit(self._protocol_version, int(self._gateway._connection._client._bot_id), int(self._gateway._connection._channel_id))
-                logger.debug(f"Session reinitialized for protocol version {self._protocol_version}")
             else:
                 self._session = davey.DaveSession(self._protocol_version, int(self._gateway._connection._client._bot_id), int(self._gateway._connection._channel_id))
-                logger.debug(f"Session initialized for protocol version {self._protocol_version}")
 
             await self.__send_key_package()
         else:
             self._session.reset()
             self._session.set_passthrough_mode(True, 10)
-
-            logger.debug("DAVE session reset")
 
     async def __send_commit_welcome(
         self,
@@ -312,7 +308,7 @@ class DAVEManager:
         self._last_transition_id = transition_id
         self._pending_transitions.pop(transition_id, None)
 
-        logger.debug(f"Transition executed: v{old_version} -> v{self._protocol_version}, ID={transition_id}")
+        logger.debug(f"Transition executed: DAVE={old_version} -> {self._protocol_version}, Transition #{transition_id}")
 
     async def handle_prepare_epoch(
         self,
@@ -330,7 +326,7 @@ class DAVEManager:
             The MLS epoch identifier.
         """
 
-        logger.debug(f"Preparing DAVE epoch transition: TransitionID={transition_id}, EpochID={epoch_id}")
+        logger.debug(f"Preparing DAVE epoch transition: Transition #{transition_id}, EpochID={epoch_id}")
 
         if epoch_id == 1:
             await self.__reinit()
@@ -350,8 +346,6 @@ class DAVEManager:
         protocol_version : int
             The protocol version to transition to.
         """
-
-        logger.debug(f"Preparing DAVE protocol downgrade: TransitionID={transition_id}, ProtocolVersion={protocol_version}")
 
         self._pending_transitions[transition_id] = protocol_version
 
