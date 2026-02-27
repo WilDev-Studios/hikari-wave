@@ -10,6 +10,7 @@ from hikariwave.event.events.bot import (
 )
 from hikariwave.event.factory import EventFactory
 from hikariwave.impl.cache import Cache, VoiceChannelMetadata
+from hikariwave.internal.dev import init_dev
 from hikariwave.internal.error import (
     ClientError,
     GatewayError,
@@ -83,6 +84,7 @@ class VoiceClient:
             verify_type(config, Config, "config")
 
         VoiceClient.__instance = self
+        init_dev()
 
         async def bot_started(_) -> None:
             self._accepting = True

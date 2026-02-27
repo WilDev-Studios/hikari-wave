@@ -10,6 +10,8 @@ __all__ = (
     "AudioBeginEvent",
     "AudioElapsedEvent",
     "AudioEndEvent",
+    "AudioMediaEvent",
+    "AudioMetadataEvent",
 )
 
 @dataclass(frozen=True, init=False, slots=True)
@@ -40,3 +42,17 @@ class AudioElapsedEvent(AudioEvent):
 @dataclass(frozen=True, init=False, slots=True)
 class AudioEndEvent(AudioEvent):
     """Dispatched when audio stops playing in a voice channel."""
+
+@dataclass(frozen=True, init=False, slots=True)
+class AudioMediaEvent(AudioEvent):
+    """
+    Dispatched when an audio's media source is resolved and ready to use.
+    Only works with sources that, if available, pass the `connection` parameter.
+    """
+
+@dataclass(frozen=True, init=False, slots=True)
+class AudioMetadataEvent(AudioEvent):
+    """
+    Dispatched when an audio's metadata is resolved and ready to use.
+    Only works with sources that, if available, pass the `connection` parameter.
+    """

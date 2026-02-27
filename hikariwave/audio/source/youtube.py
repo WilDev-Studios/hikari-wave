@@ -10,13 +10,17 @@ from hikariwave.config import (
     validate_channels,
     validate_volume,
 )
-from typing import TYPE_CHECKING
+from hikariwave.event.events.audio import (
+    AudioMediaEvent,
+    AudioMetadataEvent,
+)
+from typing import Any, TYPE_CHECKING
 from yt_dlp.YoutubeDL import YoutubeDL as YT
 
 import asyncio
 
 if TYPE_CHECKING:
-    from typing import Any
+    from hikariwave.connection import VoiceConnection
 
 __all__ = ("YouTubeAudioSource",)
 
@@ -27,6 +31,7 @@ class YouTubeAudioSource(AudioSource):
         "_url",
         "_bitrate",
         "_channels",
+        "_connection",
         "_duration",
         "_name",
         "_volume",
@@ -42,6 +47,7 @@ class YouTubeAudioSource(AudioSource):
         *,
         bitrate: str | None = None,
         channels: int | None = None,
+        connection: VoiceConnection | None = None,
         name: str | None = None,
         volume: float | str | None = None,
     ) -> None:
@@ -56,6 +62,8 @@ class YouTubeAudioSource(AudioSource):
             If provided, the bitrate in which to play this source back at.
         channels : int | None
             If provided, the amount of channels this source plays with.
+        connection : VoiceConnection | None
+            If provided, the connection to use for interfacing with events. Required to dispatch certain source-related events.
         name : str | None
             If provided, an internal name used for display purposes.
         volume : float | str | None
@@ -75,6 +83,7 @@ class YouTubeAudioSource(AudioSource):
             - If `url` is not `str`.
             - If `bitrate` is provided and not `str`.
             - If `channels` is provided and not `int`.
+            - If `connection` is provided and not `VoiceConnection`.
             - If `name` is provided and not `str`.
             - If `volume` is provided and not `float` or `str`.
         ValueError
@@ -89,6 +98,7 @@ class YouTubeAudioSource(AudioSource):
 
         self._bitrate: str | None = validate_bitrate(bitrate) if bitrate is not None else None
         self._channels: int | None = validate_channels(channels) if channels is not None else None
+        self._connection: VoiceConnection | None = connection
         self._name: str | None = validate_name(name) if name is not None else None
         self._volume: float | str | None = validate_volume(volume) if volume is not None else None
 
@@ -123,6 +133,14 @@ class YouTubeAudioSource(AudioSource):
         self._content = info["url"]
         self._headers = info.get("http_headers", {})
 
+        if self._connection:
+            self._connection._client._event_factory.emit(
+                AudioMediaEvent,
+                audio=self,
+                channel_id=self._connection._channel_id,
+                guild_id=self._connection._guild_id,
+            )
+
     async def _extract_metadata(self) -> None:
         def extract() -> dict[str, Any]:
             with YT({
@@ -139,6 +157,20 @@ class YouTubeAudioSource(AudioSource):
 
         self._metadata = info
         self._duration = info.get("duration")
+
+        if self._connection:
+            self._connection._client._event_factory.emit(
+                AudioMetadataEvent,
+                audio=self,
+                channel_id=self._connection._channel_id,
+                guild_id=self._connection._guild_id,
+            )
+
+    @property
+    def connection(self) -> VoiceConnection | None:
+        """
+        The interfaced voice connection, if provided during initialization."""
+        return self._connection
 
     @property
     def duration(self) -> float | None:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
-from hikariwave.internal.dev import log_exception
+from hikariwave.internal.dev import log_debug, log_exception
 from typing import Any
 
 import asyncio
@@ -24,7 +24,7 @@ class TaskManager:
     def __completed(self, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)
 
-        logger.debug(f"Task completed: {task.get_name()}")
+        log_debug(f"Task completed: {task.get_name()}")
 
         try:
             task.result()
@@ -38,7 +38,7 @@ class TaskManager:
         self.__update()
 
     def __update(self) -> None:
-        logger.debug(f"Current tasks: {[task.get_name() for task in self._tasks]}")
+        log_debug(f"Current tasks: {[task.get_name() for task in self._tasks]}")
 
     def create(self, coroutine: Callable[[Any], Coroutine[Any, Any, None]], *, name: str | None = None) -> asyncio.Task[None]:
         """
@@ -60,7 +60,7 @@ class TaskManager:
         task: asyncio.Task[None] = asyncio.create_task(coroutine, name=name)
         self._tasks.add(task)
 
-        logger.debug(f"Task created: {task.get_name()}")
+        log_debug(f"Task created: {task.get_name()}")
         self.__update()
 
         task.add_done_callback(self.__completed)

@@ -17,7 +17,7 @@ def init_dev() -> None:
     DEV_MODE = os.getenv("HIKARIWAVE_DEV") not in (None, '', '0', "false")
 
     if DEV_MODE:
-        logger.warning("hikari-wave developer mode is set. All exceptions (control or otherwise) will be logged")
+        logger.warning("hikari-wave developer mode is set. All explicit interactions will be logged")
 
 def log_exception(exc: BaseException, *, context: str | None = None) -> None:
     """
@@ -35,3 +35,18 @@ def log_exception(exc: BaseException, *, context: str | None = None) -> None:
         return
 
     logger.exception("Exception%s", f"  ({context})" if context else '', exc_info=exc)
+
+def log_debug(message: str) -> None:
+    """
+    Log a debug message.
+
+    Parameters
+    ----------
+    message : str
+        The message that should be logged.
+    """
+
+    if not DEV_MODE:
+        return
+
+    logger.debug(message)

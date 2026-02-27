@@ -10,6 +10,7 @@ import asyncio
 import random
 
 if TYPE_CHECKING:
+    from hikariwave.connection import VoiceConnection
     from typing import Any
 
 __all__ = (
@@ -211,7 +212,14 @@ class YouTubeSearchResult:
 
 class _YouTubeInternal:
     @staticmethod
-    async def queue_from_playlist(player: AudioPlayer, url: str, limit: int, autoplay: bool, shuffle: bool) -> list[YouTubeAudioSource]:
+    async def queue_from_playlist(
+        player: AudioPlayer,
+        url: str,
+        limit: int,
+        autoplay: bool,
+        shuffle: bool,
+        connection: VoiceConnection | None,
+    ) -> list[YouTubeAudioSource]:
         if not isinstance(player, AudioPlayer):
             error: str = "Provided player must be `AudioPlayer`"
             raise TypeError(error)
@@ -269,7 +277,7 @@ class _YouTubeInternal:
             if entry.get("age_limit", 0) >= 18:
                 continue
 
-            source: YouTubeAudioSource = YouTubeAudioSource(url)
+            source: YouTubeAudioSource = YouTubeAudioSource(url, connection=connection)
             sources.append(source)
 
         if shuffle:
@@ -307,10 +315,6 @@ class _YouTubeInternal:
 class YouTube:
     """
     Utility class containing UX features for `YouTube`.
-
-    Warning
-    -------
-    This is an `experimental` feature. This may change or be removed with or without notice at any time.
     """
 
     @staticmethod
@@ -318,8 +322,9 @@ class YouTube:
         player: AudioPlayer,
         url: str,
         *,
-        limit: int = None,
         autoplay: bool = True,
+        connection: VoiceConnection | None = None,
+        limit: int | None = None,
         shuffle: bool = False,
     ) -> list[YouTubeAudioSource]:
         """
@@ -331,10 +336,12 @@ class YouTube:
             The audio player to queue the audio in.
         url : str
             The YouTube playlist URL to add.
-        limit : int
-            If provided, the maximum amount of audio to queue.
         autoplay : bool
             If provided, controls if the player should automatically play the first queued audio if the player isn't playing anything.
+        connection : VoiceConnection | None
+            If provided, the connection to interface all generated sources with to allow for further functionality like event dispatching.
+        limit : int | None
+            If provided, the maximum amount of audio to queue.
         shuffle : bool
             If provided, if the queued audio should be shuffled instead of the order of the playlist.
 
@@ -348,19 +355,15 @@ class YouTube:
         TypeError
             - If `player` is not `AudioPlayer`.
             - If `url` is not `str`.
-            - If `limit` is provided and is not `int`.
             - If `autoplay` is provided and is not `bool`.
+            - If `limit` is provided and is not `int`.
             - If `shuffle` is provided and is not `bool`.
         ValueError
             - If `url` is not a valid YouTube playlist URL.
             - If `limit` is provided and is not at least `1`.
-
-        Warning
-        -------
-        This is an `experimental` feature. This may change or be removed with or without notice at any time.
         """
 
-        return await _YouTubeInternal.queue_from_playlist(player, url, limit, autoplay, shuffle)
+        return await _YouTubeInternal.queue_from_playlist(player, url, limit, autoplay, shuffle, connection)
 
     @staticmethod
     async def search(query: str, limit: int = 10) -> YouTubeSearchResult | None:
@@ -387,10 +390,6 @@ class YouTube:
         ValueError
             - If `query` length is less than `1`.
             - If `limit` is less than `1`.
-
-        Warning
-        -------
-        This is an `experimental` feature. This may change or be removed with or without notice at any time.
         """
 
         return await asyncio.to_thread(_YouTubeInternal.search, query, limit)
@@ -420,10 +419,6 @@ class YouTube:
         ValueError
             - If `query` length is less than `1`.
             - If `limit` is less than `1`.
-
-        Warning
-        -------
-        This is an `experimental` feature. This may change or be removed with or without notice at any time.
         """
 
         return _YouTubeInternal.search(query, limit)

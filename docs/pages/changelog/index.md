@@ -7,13 +7,17 @@ For full details, click a specific version.
     If you ever come across an issue during our `alpha`/`beta` stage, **please** notify us ASAP.
     We want to weed out as much issues as possible before our `1.0.0` release.
 
-## 0.7.0 (In Progress)
+## 0.8.0 (In Progress)
 
-### 0.7.0a2 (Staging)
+### 0.8.0a1 (Staging)
 
 - Additional `E2EE/DAVE Protocol Required` voice close code.
+- New media/metadata discovery system (new events, parameters, etc.).
+- `utils`.`YouTube` officially integrated with library; no longer experimental.
 
-### 0.7.0a1 (February 21st, 2026)
+[View pre-release changelog ->](0.8.0a1.md)
+
+## 0.7.0 (February 21st, 2026)
 
 - Additional task manager/handler.
 - Experimentation and deprecation notices in new `DEPRECATION.md`.
@@ -23,6 +27,8 @@ For full details, click a specific version.
 - Audio player task now terminates properly.
 - `YouTubeAudioSource` returns cached metadata if available.
 
+[View full changelog ->](0.7.0.md)
+
 ## 0.6.0 (January 24th, 2026)
 
 - Support for end-to-end encryption via `DAVE`.
@@ -31,6 +37,8 @@ For full details, click a specific version.
 - New YouTube utility method `queue_from_playlist`.
 - Various bug fixes.
 - New `hikari-wave[speedups]` optional dependency, introducing `orjson`.
+
+[View full changelog ->](0.6.0.md)
 
 ## 0.5.0 (January 18th, 2026)
 

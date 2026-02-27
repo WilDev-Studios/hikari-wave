@@ -16,4 +16,4 @@ All experimental features are in a testing phase and may be removed with or with
 
 | Experiment | Added | Purpose |
 |------------|-------|---------|
-| `utils`.`youtube` | 0.5.0a1 | Developer UX for interacting with YouTube |
+| Nothing is experimental | --- | --- |
