@@ -349,7 +349,7 @@ class VoiceServer:
 
         self._ip, self._port, self._ssrc = ip, port, ssrc
 
-        logger.debug(f"Connecting to voice server: IP={ip}, Port={port}, SSRC={ssrc}")
+        logger.debug(f"Connecting to voice server: Addres={ip}:{port}, SSRC={ssrc}")
         local_address: tuple[str, int] = await self._discover_ip()
 
         self._watch_task = self._connection._client._tasks.create(self._watch_silence(), name="server-watcher")
@@ -361,7 +361,7 @@ class VoiceServer:
         Disconnect from Discord's voice server.
         """
 
-        logger.debug(f"Disconnected from server: IP={self._ip}, Port={self._port}")
+        logger.debug(f"Disconnected from server: {self._ip}:{self._port}")
 
         if self._watch_task:
             self._watch_task.cancel()

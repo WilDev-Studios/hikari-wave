@@ -308,7 +308,7 @@ class DAVEManager:
         self._last_transition_id = transition_id
         self._pending_transitions.pop(transition_id, None)
 
-        logger.debug(f"Transition executed: DAVE={old_version} -> {self._protocol_version}, Transition #{transition_id}")
+        logger.debug(f"Transition executed: {old_version} -> {self._protocol_version}, Transition #{transition_id}")
 
     async def handle_prepare_epoch(
         self,
@@ -326,7 +326,7 @@ class DAVEManager:
             The MLS epoch identifier.
         """
 
-        logger.debug(f"Preparing DAVE epoch transition: Transition #{transition_id}, EpochID={epoch_id}")
+        logger.debug(f"Preparing epoch transition: Transition #{transition_id}, EpochID={epoch_id}")
 
         if epoch_id == 1:
             await self.__reinit()
