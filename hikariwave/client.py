@@ -214,6 +214,8 @@ class VoiceClient:
                 self._cache.delete_member(member_id)
                 self._cache.delete_ssrc(member_id)
 
+        logger.info(f"Disconnected from a voice channel: GuildID={guild_id}, ChannelID={connection._channel_id}")
+
         self._event_factory.emit(
             BotLeaveEvent,
             bot=self._bot,
@@ -363,10 +365,6 @@ class VoiceClient:
         if guild_id is None:
             error: str = "No active connection to the guild/channel exists"
             raise ClientError(error)
-
-        logger.info(
-            f"Disconnecting from voice channel: GuildID={guild_id}, ChannelID={channel_id}"
-        )
 
         await self.__disconnect(hikari.Snowflake(guild_id))
 

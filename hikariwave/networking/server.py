@@ -255,14 +255,17 @@ class VoiceServer:
                     del self._last_audio[ssrc]
                     self._stats.pop(ssrc, None)
 
-                    user_id: hikari.Snowflake = self._connection._client._cache.get_ssrc_member(ssrc)
-                    channel_id: hikari.Snowflake = self._connection._client._cache.get_member_channel(user_id)
+                    try:
+                        user_id: hikari.Snowflake = self._connection._client._cache.get_ssrc_member(ssrc)
+                        channel_id: hikari.Snowflake = self._connection._client._cache.get_member_channel(user_id)
 
-                    channel: VoiceChannelMetadata = self._connection._client._cache.get_channel_metadata(channel_id)
-                    guild: hikari.Snowflake = channel.guild_id
-                    member: hikari.Member = channel.members[user_id]
+                        channel: VoiceChannelMetadata = self._connection._client._cache.get_channel_metadata(channel_id)
+                        guild: hikari.Snowflake = channel.guild_id
+                        member: hikari.Member = channel.members[user_id]
 
-                    channel.active.remove(user_id)
+                        channel.active.remove(user_id)
+                    except Exception:
+                        continue
 
                     self._connection._client._event_factory.emit(
                         MemberStopSpeakingEvent,
@@ -293,32 +296,38 @@ class VoiceServer:
                     guild_id: hikari.Snowflake = None
 
                     if jitter > Audio.MAX_JITTER:
-                        user_id = self._connection._client._cache.get_ssrc_member(ssrc)
-                        channel_id = self._connection._client._cache.get_member_channel(user_id)
-                        channel = self._connection._client._cache.get_channel_metadata(channel_id)
-                        guild_id = channel.guild_id
+                        try:
+                            user_id = self._connection._client._cache.get_ssrc_member(ssrc)
+                            channel_id = self._connection._client._cache.get_member_channel(user_id)
+                            channel = self._connection._client._cache.get_channel_metadata(channel_id)
+                            guild_id = channel.guild_id
 
-                        self._connection._client._event_factory.emit(
-                            VoiceWarningEvent,
-                            channel_id=channel_id,
-                            details=jitter,
-                            guild_id=guild_id,
-                            type=VoiceWarningType.JITTER,
-                        )
+                            self._connection._client._event_factory.emit(
+                                VoiceWarningEvent,
+                                channel_id=channel_id,
+                                details=jitter,
+                                guild_id=guild_id,
+                                type=VoiceWarningType.JITTER,
+                            )
+                        except Exception:
+                            pass
 
                     if loss_rate > Audio.MAX_PACKET_LOSS:
-                        user_id = self._connection._client._cache.get_ssrc_member(ssrc)
-                        channel_id = self._connection._client._cache.get_member_channel(user_id)
-                        channel = self._connection._client._cache.get_channel_metadata(channel_id)
-                        guild_id = channel.guild_id
+                        try:
+                            user_id = self._connection._client._cache.get_ssrc_member(ssrc)
+                            channel_id = self._connection._client._cache.get_member_channel(user_id)
+                            channel = self._connection._client._cache.get_channel_metadata(channel_id)
+                            guild_id = channel.guild_id
 
-                        self._connection._client._event_factory.emit(
-                            VoiceWarningEvent,
-                            channel_id=channel_id,
-                            details=loss_rate,
-                            guild_id=guild_id,
-                            type=VoiceWarningType.PACKET_LOSS,
-                        )
+                            self._connection._client._event_factory.emit(
+                                VoiceWarningEvent,
+                                channel_id=channel_id,
+                                details=loss_rate,
+                                guild_id=guild_id,
+                                type=VoiceWarningType.PACKET_LOSS,
+                            )
+                        except Exception:
+                            pass
 
                 await asyncio.sleep(0.05)
         except asyncio.CancelledError as e:
@@ -349,7 +358,7 @@ class VoiceServer:
 
         self._ip, self._port, self._ssrc = ip, port, ssrc
 
-        logger.debug(f"Connecting to voice server: Addres={ip}:{port}, SSRC={ssrc}")
+        logger.debug(f"Connecting to voice server: Address={ip}:{port}, SSRC={ssrc}")
         local_address: tuple[str, int] = await self._discover_ip()
 
         self._watch_task = self._connection._client._tasks.create(self._watch_silence(), name="server-watcher")

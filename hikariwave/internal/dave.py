@@ -326,8 +326,6 @@ class DAVEManager:
             The MLS epoch identifier.
         """
 
-        logger.debug(f"Preparing epoch transition: Transition #{transition_id}, EpochID={epoch_id}")
-
         if epoch_id == 1:
             await self.__reinit()
 

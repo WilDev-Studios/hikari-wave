@@ -199,7 +199,7 @@ class Cache:
         elif old_channel_id and not new_channel_id:
             await self.__member_leave(member, old_channel_id)
         elif old_channel_id and new_channel_id and old_channel_id == new_channel_id:
-            await self.__member_update(member, state)
+            await self.__member_update(member, state, new_channel_id)
 
     def check_ssrc_connected(self, ssrc: int) -> bool:
         """
