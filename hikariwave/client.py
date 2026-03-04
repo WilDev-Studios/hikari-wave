@@ -411,7 +411,6 @@ class VoiceClient:
         if channel_id:
             verify_type(channel_id, hikari.Snowflakeish, "channel_id")
 
-        if channel_id:
             guild_id = self._connectionsr.get(hikari.Snowflake(channel_id))
 
         return self._connections.get(hikari.Snowflake(guild_id))
@@ -469,7 +468,7 @@ class VoiceClient:
             raise ClientError(error)
 
         if guild_id is None and old_channel_id is None:
-            error: str = "A guid ID or old channel ID must be provided"
+            error: str = "A guild ID or old channel ID must be provided"
             raise ValueError(error)
 
         verify_type(new_channel_id, hikari.Snowflakeish, "new_channel_id")
@@ -496,11 +495,12 @@ class VoiceClient:
             error: str = "No active connection to the guild/channel exists"
             raise ClientError(error)
 
+        await self.__disconnect(guild_id)
+
         logger.info(
             f"Moving voice channels: GuildID={guild_id}, NewChannelID={new_channel_id}, OldChannelID={connection.channel_id}"
         )
 
-        await self.__disconnect(guild_id)
         return await self.__connect(
             guild_id,
             new_channel_id,
