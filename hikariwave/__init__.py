@@ -9,12 +9,12 @@ A lightweight, native voice implementation for `hikari`-based Discord bots.
 __version__ = "0.7.0a1"
 __all__ = (
     "AudioBeginEvent",
-    "AudioBeginOrigin",
     "AudioElapsedEvent",
     "AudioEndEvent",
     "AudioEvent",
     "AudioMediaEvent",
     "AudioMetadataEvent",
+    "AudioOrigin",
     "AudioPlaybackState",
     "AudioPlayer",
     "AudioSource",
@@ -37,6 +37,7 @@ __all__ = (
     "MemberSpeechEvent",
     "MemberStartSpeakingEvent",
     "MemberStopSpeakingEvent",
+    "QueuedAudio",
     "Result",
     "ResultReason",
     "ServerError",
@@ -57,6 +58,7 @@ from hikariwave.audio import (
     AudioSource,
     BufferAudioSource,
     FileAudioSource,
+    QueuedAudio,
     URLAudioSource,
     YouTubeAudioSource,
 )
@@ -69,12 +71,12 @@ from hikariwave.config import (
 from hikariwave.connection import VoiceConnection
 from hikariwave.event import (
     AudioBeginEvent,
-    AudioBeginOrigin,
     AudioElapsedEvent,
     AudioEndEvent,
     AudioEvent,
     AudioMediaEvent,
     AudioMetadataEvent,
+    AudioOrigin,
     BotEvent,
     BotJoinEvent,
     BotLeaveEvent,

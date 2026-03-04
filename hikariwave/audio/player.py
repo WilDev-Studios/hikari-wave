@@ -1,328 +1,290 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import (
+    Iterable,
+    Sequence,
+)
 from dataclasses import dataclass
 from enum import IntEnum
-from hikariwave.audio.source import AudioSource
 from hikariwave.audio.store import FrameStore
 from hikariwave.event.events.audio import (
     AudioBeginEvent,
     AudioElapsedEvent,
     AudioEndEvent,
 )
-from hikariwave.event.types import AudioBeginOrigin
+from hikariwave.event.types import AudioOrigin
+from hikariwave.config import validate_volume
 from hikariwave.internal.constants import Audio
-from hikariwave.internal.dev import log_exception
-from hikariwave.internal.result import Result, ResultReason
-from typing import Any, TYPE_CHECKING
+from hikariwave.internal.result import (
+    Result,
+    ResultReason,
+)
+from typing import TYPE_CHECKING
 
 import asyncio
 import logging
 import random
+import secrets
 import struct
 import time
 
 if TYPE_CHECKING:
+    from hikariwave.audio.source.base import AudioSource
     from hikariwave.connection import VoiceConnection
 
 __all__ = (
     "AudioPlaybackState",
     "AudioPlayer",
+    "QueuedAudio",
 )
 
-logger: logging.Logger = logging.getLogger("hikariwave.player")
+logger: logging.Logger = logging.getLogger("hikari-wave.player")
 
 @dataclass(frozen=True, slots=True)
 class QueuedAudio:
-    """Audio metadata in player queue."""
+    """Audio in queue."""
 
-    source: AudioSource
-    """The audio source to play from."""
-    origin: AudioBeginOrigin
-    """The beginning origin of this audio."""
+    audio: AudioSource
+    """The audio in queue."""
+    origin: AudioOrigin
+    """The origin of the audio."""
 
 class AudioPlaybackState(IntEnum):
-    """The current state of the player's playback."""
+    """The state of an audio player's playback state."""
 
     BUFFERING = 0
-    """The player is loading the current audio."""
+    """Audio is being requested and encoded."""
     IDLE      = 1
-    """The player is not currently playing any audio."""
+    """No audio is being processed by the player."""
     PAUSED    = 2
-    """The player is currently paused."""
+    """Audio playback is temporarily stopped."""
     PLAYING   = 3
-    """The player is currently playing audio."""
+    """Audio playback is ongoing."""
     STOPPING  = 4
-    """The player is stopping."""
-
-_VALID_TRANSITIONS: dict[AudioPlaybackState, set[AudioPlaybackState]] = {
-    AudioPlaybackState.IDLE: {AudioPlaybackState.BUFFERING},
-    AudioPlaybackState.BUFFERING: {AudioPlaybackState.PLAYING, AudioPlaybackState.IDLE},
-    AudioPlaybackState.PLAYING: {AudioPlaybackState.PAUSED, AudioPlaybackState.STOPPING},
-    AudioPlaybackState.PAUSED: {AudioPlaybackState.PLAYING, AudioPlaybackState.STOPPING},
-    AudioPlaybackState.STOPPING: {AudioPlaybackState.IDLE},
-}
+    """Audio playback is being halted."""
 
 class AudioPlayer:
-    """Responsible for all audio."""
+    """Audio playback system."""
 
     __slots__ = (
-        "_connection", "_store", "_encoders",
-        "_state",
-        "_sequence", "_timestamp", "_nonce", "_frames",
-        "_queue", "_history", "_priority_source", "_current",
-        "_player_task", "_lock",
+        "_connection", "_buffer",
+        "_current", "_nonce", "_sequence", "_timestamp", "_frames",
         "_volume", "_priority",
-        "_stop_event", "_skip_event", "_resume_event",
+        "_state", "_player_task",
+        "_queue", "_history",
+        "_event_pause",
+        "_lock",
     )
 
-    def __init__(self, connection: VoiceConnection) -> None:
+    def __init__(
+        self,
+        connection: VoiceConnection,
+    ) -> None:
         """
-        Create a new audio player.
+        Create a new connection-bound audio player.
 
         Parameters
         ----------
         connection : VoiceConnection
-            The active voice connection.
+            The voice connection to bind this player to.
         """
 
         self._connection: VoiceConnection = connection
-        self._store: FrameStore = FrameStore(self._connection)
-        self._encoders: set[asyncio.Task[None]] = set()
+        self._buffer: FrameStore = FrameStore(self._connection)
 
-        self._state: AudioPlaybackState = AudioPlaybackState.IDLE
-
+        self._current: AudioSource | None = None
+        self._nonce: int = secrets.randbelow(Audio.BIT_32U)
         self._sequence: int = 0
         self._timestamp: int = 0
-        self._nonce: int = 0
         self._frames: int = 0
 
-        self._queue: deque[QueuedAudio] = deque(maxlen=self._connection._config.max_queue)
-        self._history: deque[AudioSource] = deque(maxlen=self._connection._config.max_history)
-        self._priority_source: AudioSource = None
-        self._current: AudioSource = None
-
-        self._player_task: asyncio.Task = None
-        self._lock: asyncio.Lock = asyncio.Lock()
-
-        self._volume: float | str | None = None
+        self._volume: float | int | str | None = None
         self._priority: bool = False
 
-        self._stop_event: asyncio.Event = asyncio.Event()
-        self._skip_event: asyncio.Event = asyncio.Event()
-        self._resume_event: asyncio.Event = asyncio.Event()
-        self._resume_event.set()
+        self._state: AudioPlaybackState = AudioPlaybackState.IDLE
+        self._player_task: asyncio.Task[None] | None = None
 
-    def __ensure_loop(self, autoplay: bool | None = None) -> None:
-        if autoplay is not None and not autoplay:
+        self._queue: deque[QueuedAudio] = deque()
+        self._history: deque[AudioSource] = deque()
+
+        self._event_pause: asyncio.Event = asyncio.Event()
+        self._event_pause.set()
+
+        self._lock: asyncio.Lock = asyncio.Lock()
+
+    def __ensure_loop(self) -> None:
+        if self._player_task is not None and not self._player_task.done():
             return
 
-        if self._player_task:
-            return
+        self._player_task = self._connection._client._tasks.create(self.__player_loop(), name="player_loop")
 
-        self._player_task = self._connection._client._tasks.create(self._player_loop(), name="player-loop")
+    def __generate_rtp(self) -> bytes:
+        return struct.pack(
+            ">BBHII",
+            0x80,
+            0x78,
+            self._sequence,
+            self._timestamp,
+            self._connection._ssrc,
+        )
 
-    def _add_to_history(self, source: AudioSource) -> None:
-        if not source:
-            return
+    async def __player(self, origin: AudioOrigin) -> None:
+        self._current._volume = self._current._volume or self._volume
 
-        if self._history and self._history[-1] == source:
-            return
+        await self._connection._client._ffmpeg.submit(self._current, self._connection)
+        await self._buffer.wait(frames=5)
 
-        self._history.append(source)
+        self._state = AudioPlaybackState.PLAYING
+        await self._connection._gateway.set_speaking(True, self._priority)
 
-    def _generate_rtp(self) -> bytes:
-        header: bytearray = bytearray(12)
-        header[0] = 0x80
-        header[1] = 0x78
-        struct.pack_into(">H", header, 2, self._sequence)
-        struct.pack_into(">I", header, 4, self._timestamp)
-        struct.pack_into(">I", header, 8, self._connection._ssrc)
+        self._connection._client._event_factory.emit(
+            AudioBeginEvent,
+            audio=self._current,
+            channel_id=self._connection._channel_id,
+            guild_id=self._connection._guild_id,
+            origin=origin,
+        )
 
-        return bytes(header)
+        frame_duration: float = Audio.FRAME_LENGTH / 1000
+        frames_per_second: int = int(1000 / Audio.FRAME_LENGTH)
+        last_second: int = -1
 
-    async def _play_internal(self, source: AudioSource, origin: AudioBeginOrigin) -> bool:
-        completed: bool = False
+        start_time: float | None = None
+        MAX_DRIFT: float = 0.050
 
-        try:
-            self._stop_event.clear()
-            self._skip_event.clear()
-            source._volume = source._volume or self._volume
+        while True:
+            if not self._event_pause.is_set():
+                await self._event_pause.wait()
+                start_time = None
 
-            await self._connection._client._ffmpeg.submit(source, self._connection)
-            await self._store.wait(frames=5)
+            if self._state == AudioPlaybackState.STOPPING:
+                break
 
-            self._set_state(AudioPlaybackState.PLAYING)
-            await self._connection._gateway.set_speaking(True, self._priority)
+            opus: bytes = await self._buffer.fetch_frame()
+            if opus is None:
+                break
 
-            self._connection._client._event_factory.emit(
-                AudioBeginEvent,
-                audio=source,
-                channel_id=self._connection._channel_id,
-                guild_id=self._connection._guild_id,
-                origin=origin,
+            if start_time is None:
+                start_time = time.perf_counter()
+
+            header: bytes = self.__generate_rtp()
+            opus = self._connection._gateway._dave.encrypt_opus(opus)
+
+            encrypted: bytes = self._connection._encryption_mode(
+                self._connection._secret,
+                self._nonce,
+                header,
+                opus,
             )
+            await self._connection._server.send(encrypted)
 
-            frame_duration: float = Audio.FRAME_LENGTH / 1000
-            frames_per_second: int = int(1000 / Audio.FRAME_LENGTH)
-            last_second: int = -1
+            self._sequence = (self._sequence + 1) % Audio.BIT_16U
+            self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) % Audio.BIT_32U
+            self._frames += 1
 
-            start_time: float | None = None
-            MAX_DRIFT: float = 0.050
+            now: float    = time.perf_counter()
+            target: float = start_time + (self._frames * frame_duration)
+            drift: float  = target - now
 
-            while not self._stop_event.is_set() and not self._skip_event.is_set():
-                if not self._resume_event.is_set():
-                    await self._resume_event.wait()
+            if drift > 0:
+                if drift > 0.020:
+                    logger.debug("Frame %d is %.3fs ahead of schedule", self._frames, drift)
 
-                    start_time = time.perf_counter() - (self._frames * frame_duration)
+                await asyncio.sleep(drift)
+            else:
+                if drift < -0.020:
+                    logger.debug("Frame %d is %.3fs behind schedule", self._frames, -drift)
 
-                opus: bytes = await self._store.fetch_frame()
-                if opus is None:
-                    completed = True
-                    return True
+                if drift < -MAX_DRIFT:
+                    logger.debug("Large frame drift detected, resyncing playback clock")
+                    start_time = now - (self._frames * frame_duration)
 
-                if start_time is None:
-                    start_time = time.perf_counter()
+            elapsed_seconds: int = self._frames // frames_per_second
+            if elapsed_seconds > last_second:
+                last_second = elapsed_seconds
 
-                header: bytes = self._generate_rtp()
-
-                if self._connection._gateway._dave.ready:
-                    opus = self._connection._gateway._dave.encrypt_opus(opus)
-
-                encrypted: bytes = self._connection._encryption_mode(
-                    self._connection._secret,
-                    self._nonce,
-                    header,
-                    opus,
+                self._connection._client._event_factory.emit(
+                    AudioElapsedEvent,
+                    audio=self._current,
+                    channel_id=self._connection._channel_id,
+                    guild_id=self._connection._guild_id,
+                    hours=elapsed_seconds // 3600,
+                    minutes=elapsed_seconds // 60,
+                    seconds=elapsed_seconds,
                 )
-                await self._connection._server.send(encrypted)
 
-                self._sequence = (self._sequence + 1) % Audio.BIT_16U
-                self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) % Audio.BIT_32U
-                self._frames += 1
-
-                now: float = time.perf_counter()
-                target: float = start_time + (self._frames * frame_duration)
-                drift: float = target - now
-
-                if drift > 0:
-                    if drift > 0.020:
-                        logger.debug(f"Frame {self._frames} is {drift:.3f}s ahead of schedule")
-
-                    await asyncio.sleep(drift)
-                else:
-                    if drift < -0.020:
-                        logger.debug(f"Frame {self._frames} is {-drift:.3f}s behind schedule")
-
-                    if drift < -MAX_DRIFT:
-                        logger.debug("Large frame drift detected, resyncing playback clock")
-                        start_time = now - (self._frames * frame_duration)
-
-                elapsed_seconds: int = self._frames // frames_per_second
-                if elapsed_seconds > last_second:
-                    last_second = elapsed_seconds
-
-                    self._connection._client._event_factory.emit(
-                        AudioElapsedEvent,
-                        audio=source,
-                        channel_id=self._connection._channel_id,
-                        guild_id=self._connection._guild_id,
-                        hours=elapsed_seconds // 3600,
-                        minutes=elapsed_seconds // 60,
-                        seconds=elapsed_seconds,
-                    )
-        finally:
-            if self._state == AudioPlaybackState.BUFFERING:
-                self._set_state(AudioPlaybackState.IDLE)
-
-        return completed
-
-    async def _player_loop(self) -> None:
+    async def __player_loop(self) -> None:
         try:
             while True:
-                self._set_state(AudioPlaybackState.BUFFERING)
+                if not self._queue and self._current is None:
+                    self._state = AudioPlaybackState.IDLE
+                    return
 
-                async with self._lock:
-                    if self._priority_source:
-                        source = self._priority_source
-                        origin = AudioBeginOrigin.PLAY
-                        self._priority_source = None
-                    elif self._queue:
-                        queued: QueuedAudio = self._queue.popleft()
-                        source = queued.source
-                        origin = queued.origin
-                    else:
-                        self._current = None
-                        self._set_state(AudioPlaybackState.IDLE)
+                if not self._queue:
+                    return
 
-                        return
-
-                    self._current = source
-
-                await self._store.clear()
-                completed: bool = await self._play_internal(source, origin)
-                await self._connection._gateway.set_speaking(False)
-
+                queued: QueuedAudio = self._queue.popleft()
+                self._current = queued.audio
+                self._state = AudioPlaybackState.BUFFERING
+                await self._buffer.clear()
                 self._frames = 0
 
-                async with self._lock:
-                    self._set_state(AudioPlaybackState.STOPPING)
+                await self.__player(queued.origin)
 
-                    if completed:
-                        self._add_to_history(self._current)
+                finished: AudioSource = self._current
+                self._history.append(finished)
+                self._current = None
 
-                    ended: AudioSource = self._current
-                    self._current = None
-                    self._set_state(AudioPlaybackState.IDLE)
+                await self.__send_silence()
+                await self._connection._gateway.set_speaking(False)
 
-                    self._connection._client._event_factory.emit(
-                        AudioEndEvent,
-                        audio=ended,
-                        channel_id=self._connection._channel_id,
-                        guild_id=self._connection._guild_id,
-                    )
-        except asyncio.CancelledError as e:
-            log_exception(e)
-            pass
+                self._connection._client._event_factory.emit(
+                    AudioEndEvent,
+                    audio=finished,
+                    channel_id=self._connection._channel_id,
+                    guild_id=self._connection._guild_id,
+                )
 
-    async def _send_silence(self) -> None:
-        send: Callable[[bytes], Coroutine[Any, Any, None]] = self._connection._server.send
+                if self._queue:
+                    self._state = AudioPlaybackState.BUFFERING
+        except asyncio.CancelledError:
+            return
+
+    async def __send_silence(self) -> None:
         for _ in range(5):
-            await send(b"\xF8\xFF\xFE")
+            await self._connection._server.send(b"\xF8\xFF\xFE")
 
-    def _set_state(self, state: AudioPlaybackState) -> None:
-        if state not in _VALID_TRANSITIONS[self._state]:
-            error: str = f"Invalid state transition: {self._state.name} -> {state.name}"
-            raise RuntimeError(error)
-
-        self._state = state
-
-    async def add_queue(self, source: AudioSource, *, autoplay: bool = True) -> Result:
+    async def add_queue(
+        self,
+        source: AudioSource,
+        *,
+        autoplay: bool = True,
+    ) -> Result:
         """
-        Add an audio source to the queue.
+        Add audio to the queue.
 
         Parameters
         ----------
         source : AudioSource
-            The source of the audio to add.
+            The audio to add to the queue.
         autoplay : bool
-            If the player should play this source if there's no audio currently loaded.
+            Play this audio if no audio is currently playing.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
 
         Raises
         ------
         TypeError
-            - If the provided source doesn't inherit `AudioSource`.
+            - If `source` is not `AudioSource`.
             - If `autoplay` is not `bool`.
         """
 
         if not isinstance(source, AudioSource):
-            error: str = "Provided audio source doesn't inherit from `AudioSource`"
+            error: str = "Provided source must be `AudioSource`"
             raise TypeError(error)
 
         if not isinstance(autoplay, bool):
@@ -330,74 +292,77 @@ class AudioPlayer:
             raise TypeError(error)
 
         async with self._lock:
-            self._queue.append(QueuedAudio(source, AudioBeginOrigin.QUEUE))
-            self.__ensure_loop(autoplay)
+            self._queue.append(QueuedAudio(source, AudioOrigin.QUEUE))
+
+            if autoplay:
+                self.__ensure_loop()
 
         return Result.succeeded()
 
-    async def add_queue_bulk(self, sources: Iterable[AudioSource], *, autoplay: bool = True) -> Result:
+    async def add_queue_bulk(
+        self,
+        sources: Iterable[AudioSource],
+        *,
+        autoplay: bool = True,
+    ) -> Result:
         """
-        Add a list of audio sources to the queue.
+        Bulk add sources to the queue.
 
         Parameters
         ----------
         sources : Iterable[AudioSource]
-            The sources of audio to add.
+            The audio to add to the queue.
         autoplay : bool
-            If the player should play the first source if there's no audio currently loaded.
+            Play the first source if no audio is currently playing.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
 
         Raises
         ------
         TypeError
-            - If `sources` is not `Iterable` or its contents do not inherit `AudioSource`.
+            - If `sources` is not iterable or does not contain only `AudioSource`.
             - If `autoplay` is not `bool`.
-        ValueError
-            If `sources` is not at least `1` in length.
         """
 
         if not isinstance(sources, Iterable):
-            error: str = "Provided sources must be `Iterable`"
+            error: str = "Provided sources must be iterable"
             raise TypeError(error)
+
+        new_sources: list[QueuedAudio] = []
+        for source in sources:
+            if not isinstance(source, AudioSource):
+                error: str = "Provided sources must contain only `AudioSource`"
+                raise TypeError(error)
+
+            new_sources.append(QueuedAudio(source, AudioOrigin.QUEUE))
 
         if not isinstance(autoplay, bool):
             error: str = "Provided autoplay must be `bool`"
             raise TypeError(error)
 
-        if not sources:
-            error: str = "Provided sources must be at least `1` in length"
-            raise ValueError(error)
-
-        valid_sources: list[QueuedAudio] = []
-        for source in sources:
-            if not isinstance(source, AudioSource):
-                error: str = "Provided sources must contain `AudioSource`"
-                raise TypeError(error)
-
-            valid_sources.append(QueuedAudio(source, AudioBeginOrigin.QUEUE))
-
         async with self._lock:
-            self._queue.extend(valid_sources)
-            self.__ensure_loop(autoplay)
+            self._queue.extend(new_sources)
+
+            if autoplay:
+                self.__ensure_loop()
 
         return Result.succeeded()
 
     async def clear_history(self) -> Result:
         """
-        Clear all audio from history.
+        Clear the previously played audio record.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
         """
 
         async with self._lock:
-            if len(self._history) < 1:
+            if not self._history:
                 return Result.failed(ResultReason.EMPTY_HISTORY)
 
             self._history.clear()
@@ -406,16 +371,16 @@ class AudioPlayer:
 
     async def clear_queue(self) -> Result:
         """
-        Clear all audio from the queue.
+        Clear future audio from playing.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
         """
 
         async with self._lock:
-            if len(self._queue) < 1:
+            if not self._queue:
                 return Result.failed(ResultReason.EMPTY_QUEUE)
 
             self._queue.clear()
@@ -424,244 +389,261 @@ class AudioPlayer:
 
     @property
     def connection(self) -> VoiceConnection:
-        """The active connection that is responsible for this player."""
+        """The voice connection bound to this player."""
         return self._connection
 
     @property
     def current(self) -> AudioSource | None:
-        """The currently playing audio, if present."""
+        """The audio currently playing, if any."""
         return self._current
 
     @property
     def elapsed(self) -> float:
-        """The amount of seconds of the current audio that has been elapsed."""
+        """Total amount of seconds currently elapsed by the playing audio."""
         return self._frames * (Audio.FRAME_LENGTH / 1000)
 
     @property
-    def history(self) -> list[AudioSource]:
-        """Get all audio previously played."""
-
-        return list(self._history)
+    def history(self) -> Sequence[AudioSource]:
+        """A live view of all previously played audio."""
+        return self._history
 
     @property
     def is_playing(self) -> bool:
-        """If the player has audio currently playing."""
-        return self._state == AudioPlaybackState.PLAYING
+        """If the player is currently playing audio."""
+        return self._state is AudioPlaybackState.PLAYING
 
     async def next(self) -> Result:
         """
-        Play the next audio in queue.
+        Skip to the next audio in queue.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
         """
 
         async with self._lock:
-            if not self._current:
-                return Result.failed(ResultReason.NO_TRACK)
+            if self._state not in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
+                return Result.failed(ResultReason.INVALID)
 
             if not self._queue:
                 return Result.failed(ResultReason.EMPTY_QUEUE)
 
-            self._add_to_history(self._current)
-
-            self._skip_event.set()
-            self._resume_event.set()
+            self._state = AudioPlaybackState.STOPPING
+            self._event_pause.set()
 
         return Result.succeeded()
 
     async def pause(self) -> Result:
         """
-        Pause the current audio.
+        Pause audio playback.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
         """
 
-        if self._current is None:
-            return Result.failed(ResultReason.NO_TRACK)
+        async with self._lock:
+            if self._state != AudioPlaybackState.PLAYING:
+                return Result.failed(ResultReason.INVALID)
 
-        if not self._resume_event.is_set():
-            return Result.failed(ResultReason.PAUSED)
+            self._state = AudioPlaybackState.PAUSED
+            self._event_pause.clear()
 
-        self._resume_event.clear()
-        self._set_state(AudioPlaybackState.PAUSED)
-
-        await self._send_silence()
-        await self._connection._gateway.set_speaking(False, self._priority)
+        await self.__send_silence()
+        await self._connection._gateway.set_speaking(False)
 
         return Result.succeeded()
 
-    async def play(self, source: AudioSource) -> Result:
+    async def play(
+        self,
+        source: AudioSource,
+    ) -> Result:
         """
         Play audio from a source.
 
         Parameters
         ----------
         source : AudioSource
-            The source of the audio to play
+            The audio to play.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
 
         Raises
         ------
         TypeError
-            If the provided source doesn't inherit `AudioSource`.
+            If `source` is not `AudioSource`.
         """
 
         if not isinstance(source, AudioSource):
-            error: str = "Provided source must inherit `AudioSource`"
+            error: str = "Provided source must be `AudioSource`"
             raise TypeError(error)
 
         async with self._lock:
-            self._priority_source = source
+            self._queue.appendleft(QueuedAudio(source, AudioOrigin.PLAY))
 
-            if self._current:
-                self._skip_event.set()
-
-            self.__ensure_loop()
+            if self._state in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
+                self._state = AudioPlaybackState.STOPPING
+                self._event_pause.set()
+            else:
+                self.__ensure_loop()
 
         return Result.succeeded()
 
     async def previous(self) -> Result:
         """
-        Play the latest previously played audio.
+        Play previously played audio.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
         """
 
         async with self._lock:
             if not self._history:
                 return Result.failed(ResultReason.EMPTY_HISTORY)
 
-            if self._current:
-                self._queue.appendleft(QueuedAudio(self._current, AudioBeginOrigin.QUEUE))
+            last_track: AudioSource = self._history.pop()
+            self._queue.appendleft(QueuedAudio(last_track, AudioOrigin.HISTORY))
 
-            previous: AudioSource = self._history.pop()
-            self._queue.appendleft(QueuedAudio(previous, AudioBeginOrigin.HISTORY))
-
-            if self._current:
-                self._skip_event.set()
-                self._resume_event.set()
-
-            self.__ensure_loop()
+            self._state = AudioPlaybackState.STOPPING
+            self._event_pause.set()
 
         return Result.succeeded()
 
     @property
     def progress(self) -> float:
-        """Percentage of the current audio that has been completed (`0.0`-`1.0`)."""
+        """
+        The percentage of audio elapsed (`0.0` - `1.0`).
+
+        Note
+        ----
+        Duration-based properties only work with sources with `duration` defined.
+        """
 
         if self._current is None:
             return 0.0
 
-        duration: float = getattr(self._current, "duration", None)
+        duration: float | None = getattr(self._current, "duration", None)
         if not duration:
             return 0.0
 
         return min(1.0, self.elapsed / duration)
 
     @property
-    def queue(self) -> list[AudioSource]:
-        """Get all audio currently in queue."""
-
-        return [audio.source for audio in self._queue]
+    def queue(self) -> Sequence[QueuedAudio]:
+        """A live view of all audio to be played."""
+        return self._queue
 
     @property
     def remaining(self) -> float:
-        """The amount of seconds remaining for the current audio."""
+        """
+        The remaining amount of seconds the current audio has to play.
+
+        Note
+        ----
+        Duration-based properties only work with sources with `duration` defined.
+        """
 
         if self._current is None:
             return 0.0
 
-        duration: float = getattr(self._current, "duration", None)
+        duration: float | None = getattr(self._current, "duration", None)
         if duration is None:
             return 0.0
 
         return max(0.0, duration - self.elapsed)
 
-    async def remove_queue(self, source: AudioSource) -> Result:
+    async def remove_queue(
+        self,
+        source: AudioSource,
+    ) -> Result:
         """
-        Remove an audio source from the queue.
+        Remove audio from the queue.
 
         Parameters
         ----------
         source : AudioSource
-            The source of the audio to remove.
+            The audio to remove from the queue.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
 
         Raises
         ------
         TypeError
-            If the provided source doesn't inherit `AudioSource`.
+            If `source` is not `AudioSource`.
         """
 
         if not isinstance(source, AudioSource):
-            error: str = "Provided source must inherit `AudioSource`"
+            error: str = "Provided source is not `AudioSource`"
             raise TypeError(error)
 
         async with self._lock:
-            found: bool = False
+            if not self._queue:
+                return Result.failed(ResultReason.EMPTY_QUEUE)
 
-            for audio in self._queue:
-                if audio.source != source:
+            found: bool = False
+            for queued in tuple(self._queue):
+                if queued.audio != source:
                     continue
 
-                self._queue.remove(audio)
+                self._queue.remove(queued)
                 found = True
                 break
 
-            if not found:
-                return Result.failed(ResultReason.NOT_FOUND)
+        if not found:
+            return Result.failed(ResultReason.NOT_FOUND)
 
         return Result.succeeded()
 
     async def resume(self) -> Result:
         """
-        Resume the current audio.
+        Resume playback of paused audio.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
         """
 
-        if self._resume_event.is_set():
-            return Result.failed(ResultReason.PLAYING)
+        async with self._lock:
+            if self._state != AudioPlaybackState.PAUSED:
+                return Result.failed(ResultReason.INVALID)
 
-        await self._connection._gateway.set_speaking(True, self._priority)
+            self._state = AudioPlaybackState.PLAYING
+            self._event_pause.set()
 
-        self._resume_event.set()
-        self._set_state(AudioPlaybackState.PLAYING)
         return Result.succeeded()
 
-    def set_priority(self, priority: bool) -> None:
+    def set_priority(
+        self,
+        priority: bool,
+    ) -> Result:
         """
-        Set if this player should play with priority voice enabled.
+        Set the priority speaking status of the audio.
 
         Parameters
         ----------
         priority : bool
-            If the player should playback this audio with a prioritized speaking status.
+            The priority speaking status.
+
+        Returns
+        -------
+        Result
+            The operation's return result.
 
         Raises
         ------
         TypeError
-            If `priority` isn't `bool`.
+            If `priority` is not `bool`.
         """
 
         if not isinstance(priority, bool):
@@ -670,88 +652,97 @@ class AudioPlayer:
 
         self._priority = priority
 
-    def set_volume(self, volume: float | str | None = None) -> None:
+        return Result.succeeded()
+
+    def set_volume(
+        self,
+        volume: float | int | str | None = None,
+    ) -> Result:
         """
-        Set the default volume of this player.
-        Can be `None`, any scaled value (`1.0`, `2.0`, `0.5`, etc.) or dB-based (`-3dB`, `0.5dB`, etc.).
+        Set the volume of the player.
 
         Parameters
         ----------
-        volume : float | str | None
-            The volume to set as a default for this player - `None` uses connection/client configuration.
-
-        Raises
-        ------
-        TypeError
-            If `volume` is provided and it's not `float`, `int`, or `str`.
-        """
-
-        if volume is not None and not isinstance(volume, (float, int, str)):
-            error: str = "Provided volume must be a `float`, `int`, or `str`"
-            raise TypeError(error)
-
-        self._volume = volume if volume is not None else self._connection._config._volume
-
-    async def shuffle(self) -> Result:
-        """
-        Shuffle all audio currently in queue.
+        volume : float | int | str | None
+            The volume of the player. `None` uses the bounded connection's volume.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
+
+        Raises
+        ------
+        TypeError
+            If `volume` is not `float`, `int`, `str`, or `None`.
+        ValueError
+            - If `volume` is `float` or `int`: not positive.
+            - If `volume` is `str`: doesn't contain a number, doesn't end with `dB`, or (if provided) starts with anything other than `+` or `-`.
+        """
+
+        if volume is None:
+            self._volume = self._connection._config._volume
+        elif isinstance(volume, (float, int, str)):
+            self._volume = validate_volume(volume)
+        else:
+            error: str = "Provided volume must be `float`, `int`, `str`, or `None`"
+            raise TypeError(error)
+
+        return Result.succeeded()
+
+    async def shuffle(self) -> Result:
+        """
+        Shuffle all audio in queue.
+
+        Returns
+        -------
+        Result
+            The operation's return result.
         """
 
         async with self._lock:
-            if len(self._queue) < 1:
+            if not self._queue:
                 return Result.failed(ResultReason.EMPTY_QUEUE)
 
-            temp: list[QueuedAudio] = list(self._queue)
-            random.shuffle(temp)
+            queue: list[QueuedAudio] = list(self._queue)
+            random.shuffle(queue)
             self._queue.clear()
-            self._queue.extend(temp)
+            self._queue.extend(queue)
 
         return Result.succeeded()
 
     @property
     def state(self) -> AudioPlaybackState:
-        """The current state of this player."""
+        """Current playback state of the player."""
         return self._state
 
     async def stop(self) -> Result:
         """
-        Stop the current audio.
+        Stop all audio playback.
 
         Returns
         -------
         Result
-            If the operation was successful, with reason provided if otherwise.
+            The operation's return result.
         """
-
-        self._stop_event.set()
-        self._skip_event.set()
-        self._resume_event.set()
 
         async with self._lock:
             self._queue.clear()
-            self._priority_source = None
-            self._current = None
 
-        for task in list(self._encoders):
-            task.cancel()
+            if self._state in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
+                self._state = AudioPlaybackState.STOPPING
+                self._event_pause.set()
+
+            if self._player_task and not self._player_task.done():
+                self._player_task.cancel()
 
         if self._player_task:
-            self._player_task.cancel()
-
-        await asyncio.gather(*self._encoders, return_exceptions=True)
-        self._encoders.clear()
-
-        await self._connection._gateway.set_speaking(False, self._priority)
-        await self._store.clear()
+            await self._player_task
+            self._player_task = None
 
         return Result.succeeded()
 
     @property
     def volume(self) -> float | str | None:
-        """If set, the player's default volume."""
+        """The current volume of the player."""
         return self._volume

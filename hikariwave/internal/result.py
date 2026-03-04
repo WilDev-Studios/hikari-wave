@@ -15,13 +15,15 @@ class ResultReason(IntEnum):
     """The audio history was empty."""
     EMPTY_QUEUE   = 1
     """The audio queue was empty."""
-    NO_TRACK      = 2
+    INVALID       = 2
+    """The operation is invalid based on current state."""
+    NO_TRACK      = 3
     """No audio is currently playing."""
-    NOT_FOUND     = 3
+    NOT_FOUND     = 4
     """The requested object could not be found."""
-    PAUSED        = 4
+    PAUSED        = 5
     """The player is not currently playing."""
-    PLAYING       = 5
+    PLAYING       = 6
     """The player is currently playing."""
 
 @dataclass(frozen=True, slots=True)

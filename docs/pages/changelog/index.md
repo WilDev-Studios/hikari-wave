@@ -14,8 +14,14 @@ For full details, click a specific version.
 - Additional `E2EE/DAVE Protocol Required` voice close code.
 - New media/metadata discovery system (new events, parameters, etc.).
 - `utils`.`YouTube` officially integrated with library; no longer experimental.
+- Miscellaneous fixes and changes.
+- `AudioPlayer`.`queue` now returns `Sequence[QueuedAudio]` rather than `list[AudioSource]`.
+- `AudioBeginOrigin` renamed to `AudioOrigin`.
+- `AudioPlayer` refactored; less bug-prone and more cryptographically secure.
 
 [View pre-release changelog ->](0.8.0a1.md)
+
+!!! warning "Contains breaking changes"
 
 ## 0.7.0 (February 21st, 2026)
 
