@@ -11,6 +11,7 @@ For full details, click a specific version.
 
 ### 0.8.0a1 (Staging)
 
+- Dropped `Python` `3.10`, added `3.15`.
 - Additional `E2EE/DAVE Protocol Required` voice close code.
 - New media/metadata discovery system (new events, parameters, etc.).
 - `utils`.`YouTube` officially integrated with library; no longer experimental.
