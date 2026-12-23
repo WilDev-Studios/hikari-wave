@@ -228,7 +228,7 @@ class FFmpegWorker:
                 if e.partial:
                     log_exception(e)
 
-                    break
+                break
 
             try:
                 if not header.startswith(b"OggS"):

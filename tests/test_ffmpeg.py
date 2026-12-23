@@ -88,3 +88,20 @@ def test_broken_file_is_skipped(server, tmp_path):
 
     assert asyncio.run(play_file(path)) == []
     assert not server.packets
+
+@needs_ffmpeg
+def test_failed_audio_is_retried(server, tmp_path, monkeypatch):
+    path = tmp_path / "broken.mp3"
+    path.write_bytes(b"not audio")
+
+    attempts = []
+    start_encode = FFmpegWorker._encode
+
+    async def encode(self, *args):
+        attempts.append(1)
+        await start_encode(self, *args)
+
+    monkeypatch.setattr(FFmpegWorker, "_encode", encode)
+
+    asyncio.run(play_file(path))
+    assert len(attempts) == 3
