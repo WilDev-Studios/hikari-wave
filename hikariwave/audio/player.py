@@ -7,6 +7,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from enum import IntEnum
+from hikariwave.audio.source.base import AudioSource
 from hikariwave.audio.store import FrameStore
 from hikariwave.event.events.audio import (
     AudioBeginEvent,
@@ -30,7 +31,6 @@ import struct
 import time
 
 if TYPE_CHECKING:
-    from hikariwave.audio.source.base import AudioSource
     from hikariwave.connection import VoiceConnection
 
 __all__ = (
@@ -68,11 +68,11 @@ class AudioPlayer:
     """Audio playback system."""
 
     __slots__ = (
-        "_connection", "_buffer",
+        "_connection", "_store",
         "_current", "_nonce", "_sequence", "_timestamp", "_frames",
         "_volume", "_priority",
         "_state", "_player_task",
-        "_queue", "_history",
+        "_queue", "_history", "_encoders",
         "_event_pause",
         "_lock",
     )
@@ -91,7 +91,7 @@ class AudioPlayer:
         """
 
         self._connection: VoiceConnection = connection
-        self._buffer: FrameStore = FrameStore(self._connection)
+        self._store: FrameStore = FrameStore(self._connection)
 
         self._current: AudioSource | None = None
         self._nonce: int = secrets.randbelow(Audio.BIT_32U)
@@ -107,6 +107,7 @@ class AudioPlayer:
 
         self._queue: deque[QueuedAudio] = deque()
         self._history: deque[AudioSource] = deque()
+        self._encoders: set[asyncio.Task[None]] = set()
 
         self._event_pause: asyncio.Event = asyncio.Event()
         self._event_pause.set()
@@ -133,7 +134,7 @@ class AudioPlayer:
         self._current._volume = self._current._volume or self._volume
 
         await self._connection._client._ffmpeg.submit(self._current, self._connection)
-        await self._buffer.wait(frames=5)
+        await self._store.wait(frames=5)
 
         self._state = AudioPlaybackState.PLAYING
         await self._connection._gateway.set_speaking(True, self._priority)
@@ -161,12 +162,12 @@ class AudioPlayer:
             if self._state == AudioPlaybackState.STOPPING:
                 break
 
-            opus: bytes = await self._buffer.fetch_frame()
+            opus: bytes = await self._store.fetch_frame()
             if opus is None:
                 break
 
             if start_time is None:
-                start_time = time.perf_counter()
+                start_time = time.perf_counter() - (self._frames * frame_duration)
 
             header: bytes = self.__generate_rtp()
             opus = self._connection._gateway._dave.encrypt_opus(opus)
@@ -179,6 +180,7 @@ class AudioPlayer:
             )
             await self._connection._server.send(encrypted)
 
+            self._nonce = (self._nonce + 1) % Audio.BIT_32U
             self._sequence = (self._sequence + 1) % Audio.BIT_16U
             self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) % Audio.BIT_32U
             self._frames += 1
@@ -204,6 +206,9 @@ class AudioPlayer:
             if elapsed_seconds > last_second:
                 last_second = elapsed_seconds
 
+                dave = self._connection._gateway._dave
+                logger.warning("DAVE ready=%s, version=%s", dave.ready, dave._protocol_version)
+
                 self._connection._client._event_factory.emit(
                     AudioElapsedEvent,
                     audio=self._current,
@@ -227,7 +232,7 @@ class AudioPlayer:
                 queued: QueuedAudio = self._queue.popleft()
                 self._current = queued.audio
                 self._state = AudioPlaybackState.BUFFERING
-                await self._buffer.clear()
+                await self._store.clear()
                 self._frames = 0
 
                 await self.__player(queued.origin)

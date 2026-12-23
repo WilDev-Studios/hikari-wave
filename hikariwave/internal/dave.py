@@ -104,16 +104,10 @@ class DAVEManager:
         self,
         commit_welcome: davey.CommitWelcome,
     ) -> None:
-        opcode_byte: bytes = bytes([Opcode.DAVE_MLS_COMMIT_WELCOME])
-        commit_length: bytes = struct.pack(">H", len(commit_welcome.commit))
-
-        payload: bytes = opcode_byte + commit_length + commit_welcome.commit
+        payload: bytes = bytes([Opcode.DAVE_MLS_COMMIT_WELCOME]) + commit_welcome.commit
 
         if commit_welcome.welcome is not None:
-            welcome_length: bytes = struct.pack(">H", len(commit_welcome.welcome))
-            payload += welcome_length + commit_welcome.welcome
-        else:
-            payload += struct.pack(">H", 0)
+            payload += commit_welcome.welcome
 
         await self._gateway._websocket.send_bytes(payload)
 
@@ -473,8 +467,6 @@ class DAVEManager:
             return
 
         self._session.set_external_sender(external_sender_data)
-
-        await self.__send_key_package()
 
     @property
     def voice_privacy_code(self) -> str | None:

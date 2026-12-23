@@ -80,7 +80,7 @@ class FFmpegProcess:
 
             try:
                 await asyncio.wait_for(self._process.wait(), 1.5)
-            except asyncio.TimeoutError as e:
+            except TimeoutError as e:
                 log_exception(e)
 
                 self._process.kill()
@@ -180,8 +180,8 @@ class FFmpegWorker:
             raise
 
     async def _drain_stderr(self, stderr: asyncio.StreamReader) -> None:
-        while await stderr.readline():
-            pass
+        while line := await stderr.readline():
+            logger.warning("FFmpeg: %s", line.decode(errors="replace").rstrip())
 
     async def _flush_frames(self, frames: list[bytes], connection: VoiceConnection, generation: int) -> None:
         for frame in frames:
@@ -200,6 +200,13 @@ class FFmpegWorker:
 
             try:
                 header: bytes = await stdout.readexactly(27)
+            except asyncio.IncompleteReadError as e:
+                if e.partial:
+                    log_exception(e)
+
+                    break
+
+            try:
                 if not header.startswith(b"OggS"):
                     break
 
@@ -339,6 +346,7 @@ class FFmpegPool:
             worker: FFmpegWorker = await self._available.get()
 
         self._unavailable.add(worker)
+        generation: int = connection._player._store._generation
 
         async def _run() -> None:
             try:
@@ -349,6 +357,7 @@ class FFmpegPool:
             except Exception as e:
                 log_exception(e)
                 logger.exception("FFmpeg worker crashed")
+                await connection._player._store.store_frame(None, generation)
             finally:
                 self._unavailable.remove(worker)
 

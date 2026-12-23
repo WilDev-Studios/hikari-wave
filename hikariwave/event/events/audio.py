@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from hikariwave.audio.source.base import AudioSource
 from hikariwave.event.events.base import WaveEvent
-from hikariwave.event.types import AudioBeginOrigin
+from hikariwave.event.types import AudioOrigin
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from hikariwave.audio.source.base import AudioSource
 
 __all__ = (
     "AudioEvent",
@@ -25,7 +28,7 @@ class AudioEvent(WaveEvent):
 class AudioBeginEvent(AudioEvent):
     """Dispatched when audio begins playing in a voice channel."""
 
-    origin: AudioBeginOrigin
+    origin: AudioOrigin
     """The origin from which this audio is being played."""
 
 @dataclass(frozen=True, init=False, slots=True)

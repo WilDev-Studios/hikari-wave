@@ -16,14 +16,26 @@ if TYPE_CHECKING:
 __all__ = ()
 
 class FrameStore:
-    """Mode-switching capable storage buffer."""
+    """
+    First-in, first-out frame buffer that can overflow to disk.
+
+    In `DISK` mode, a frame is always in exactly one of these places, oldest to newest.
+
+    1. `_live_buffer`  - in memory, ready to be fetched.
+    2. `_disk_queue`   - chunks written to disk, waiting to be loaded.
+    3. `_write_queue`  - full chunks waiting to be written.
+    4. `_active_chunk` - in memory, the chunk currently being filled.
+
+    `_backlog_frames` counts every frame in 2-4, including chunks in the middle of being written or
+    loaded. While it isn't zero, new frames must join the back of the backlog, and the stream
+    hasn't ended.
+    """
 
     __slots__ = (
         "_connection", "_live_buffer", "_generation", "_frames_per_second", "_memory_limit",
-        "_read_lock", "_chunk_buffer", "_chunk_frame_limit", "_chunk_frame_count",
-        "_disk_queue", "_file_index", "_low_mark", "_high_mark", "_refilling",
-        "_eos_written", "_eos_emitted", "_event", "_read_task", "_write_task",
-        "_write_queue", "_active_chunk", "_write_event", "_shutdown",
+        "_active_chunk", "_chunk_frame_limit", "_write_queue", "_disk_queue", "_backlog_frames",
+        "_file_index", "_low_mark", "_high_mark", "_refilling", "_writing", "_clearing",
+        "_clear_lock", "_eos_written", "_event", "_read_task", "_write_task",
     )
 
     def __init__(self, connection: VoiceConnection) -> None:
@@ -44,221 +56,218 @@ class FrameStore:
         self._frames_per_second: int = 1000 // Audio.FRAME_LENGTH
         self._memory_limit: int = (
             self._connection._config.buffer.duration * self._frames_per_second
-            if self._connection._config.buffer.mode == BufferMode.DISK and self._connection._config.buffer.duration else 0
+            if self._is_disk and self._connection._config.buffer.duration else 0
         )
 
-        self._read_lock: asyncio.Lock = asyncio.Lock()
-
-        self._chunk_buffer: bytearray = bytearray()
-        self._active_chunk: bytearray = bytearray()
+        self._active_chunk: list[bytes] = []
         self._chunk_frame_limit: int = self._memory_limit
-        self._chunk_frame_count: int = 0
 
-        self._disk_queue: deque[int] = deque()
+        self._write_queue: deque[tuple[int, bytes, int]] = deque()
+        self._disk_queue: deque[tuple[int, int]] = deque()
+        self._backlog_frames: int = 0
         self._file_index: int = 0
 
         self._low_mark: int = self._memory_limit // 4
         self._high_mark: int = self._memory_limit
+
         self._refilling: bool = False
+        self._writing: bool = False
+        self._clearing: bool = False
+        self._clear_lock: asyncio.Lock = asyncio.Lock()
 
         self._eos_written: bool = False
-        self._eos_emitted: bool = False
 
         self._event: asyncio.Event = asyncio.Event()
-        self._write_event: asyncio.Event = asyncio.Event()
         self._read_task: asyncio.Task[None] | None = None
         self._write_task: asyncio.Task[None] | None = None
-        self._write_queue: asyncio.Queue[tuple[int, bytearray] | None] = asyncio.Queue()
-        self._shutdown: bool = False
 
-        if self._connection._config.buffer.mode == BufferMode.DISK:
-            os.makedirs(f"wavecache/{self._connection._guild_id}", exist_ok=True)
-            self._write_task = connection._client._tasks.create(self._disk_writer(), name="store-writer")
+        if self._is_disk:
+            os.makedirs(self._cache_dir, exist_ok=True)
 
-    async def _disk_writer(self) -> None:
+    @property
+    def _cache_dir(self) -> str:
+        return f"wavecache/{self._connection._guild_id}"
+
+    def _chunk_path(self, file_index: int) -> str:
+        return f"{self._cache_dir}/{file_index}.wcf"
+
+    def _delete_cache(self) -> None:
         try:
-            while not self._shutdown:
-                item: tuple[int, bytearray] = await self._write_queue.get()
-
-                if item is None:
-                    break
-
-                file_index, data = item
-                path: str = f"wavecache/{self._connection._guild_id}/{file_index}.wcf"
-
-                try:
-                    async with aiofiles.open(path, "wb") as file:
-                        await file.write(data)
-
-                    self._disk_queue.append(file_index)
-                    self._event.set()
-                except Exception as e:
-                    log_exception(e)
-                    pass
-
-                del data
-        except asyncio.CancelledError as e:
-            log_exception(e)
-            pass
-
-    async def _read_chunk(self) -> None:
-        try:
-            async with self._read_lock:
-                if self._refilling or not self._disk_queue:
-                    return
-
-                self._refilling = True
-                file_index: int = self._disk_queue.popleft()
-
-                try:
-                    path: str = f"wavecache/{self._connection._guild_id}/{file_index}.wcf"
-
-                    async with aiofiles.open(path, "rb") as file:
-                        content: bytes = await file.read()
-
-                    try:
-                        os.remove(path)
-                    except OSError as e:
-                        log_exception(e)
-                        pass
-
-                    offset: int = 0
-                    batch: list[bytes] = []
-
-                    while offset < len(content):
-                        if offset + 2 > len(content):
-                            break
-
-                        length: int = int.from_bytes(content[offset:offset + 2], "big")
-                        offset += 2
-
-                        if offset + length > len(content):
-                            break
-
-                        batch.append(content[offset:offset + length])
-                        offset += length
-
-                        if len(batch) >= 100:
-                            for frame in batch:
-                                self._live_buffer.put_nowait(frame)
-
-                            batch.clear()
-                            await asyncio.sleep(0)
-
-                    for frame in batch:
-                        self._live_buffer.put_nowait(frame)
-
-                    if not self._disk_queue and self._eos_written:
-                        self._live_buffer.put_nowait(None)
-                finally:
-                    self._refilling = False
-                    self._event.set()
-        except asyncio.CancelledError as e:
+            filenames: list[str] = os.listdir(self._cache_dir)
+        except OSError as e:
             log_exception(e)
             return
+
+        for filename in filenames:
+            if not filename.endswith(".wcf"):
+                continue
+
+            try:
+                os.remove(os.path.join(self._cache_dir, filename))
+            except OSError as e:
+                log_exception(e)
+
+    @property
+    def _is_disk(self) -> bool:
+        return self._connection._config.buffer.mode == BufferMode.DISK
+
+    def _queue_active_chunk(self) -> None:
+        data: bytes = b''.join(
+            len(frame).to_bytes(2, "big") + frame for frame in self._active_chunk
+        )
+
+        self._file_index += 1
+        self._write_queue.append((self._file_index, data, len(self._active_chunk)))
+        self._active_chunk = []
+        self._start_writer()
+
+    async def _read_chunk(self, file_index: int, count: int, generation: int) -> None:
+        path: str = self._chunk_path(file_index)
+        content: bytes = b''
+
+        try:
+            async with aiofiles.open(path, "rb") as file:
+                content: bytes = await file.read()
+
+            os.remove(path)
+        except Exception as e:
+            log_exception(e)
+        finally:
+            if generation == self._generation:
+                offset: int = 0
+
+                while offset + 2 <= len(content):
+                    length: int = int.from_bytes(content[offset:offset + 2], "big")
+                    offset += 2
+
+                    if offset + length > len(content):
+                        break
+
+                    self._live_buffer.put_nowait(content[offset:offset + length])
+                    offset += length
+
+                self._backlog_frames -= count
+                self._refilling = False
+                self._event.set()
+
+    def _refill(self) -> None:
+        if self._refilling or self._live_buffer.qsize() > self._low_mark:
+            return
+
+        if self._disk_queue:
+            file_index, count = self._disk_queue.popleft()
+
+            self._refilling = True
+            self._read_task = self._connection._client._tasks.create(
+                self._read_chunk(file_index, count, self._generation), name="store-reader",
+            )
+        elif self._active_chunk and self._backlog_frames == len(self._active_chunk):
+            for frame in self._active_chunk:
+                self._live_buffer.put_nowait(frame)
+
+            self._active_chunk = []
+            self._backlog_frames = 0
+
+    def _start_writer(self) -> None:
+        if self._writing or self._clearing or not self._write_queue:
+            return
+
+        self._writing = True
+        self._write_task = self._connection._client._tasks.create(
+            self._write_chunks(self._generation), name="store-writer",
+        )
+
+    async def _write_chunks(self, generation: int) -> None:
+        try:
+            while generation == self._generation and self._write_queue:
+                file_index, data, count = self._write_queue.popleft()
+                written: bool = False
+
+                try:
+                    async with aiofiles.open(self._chunk_path(file_index), "wb") as file:
+                        await file.write(data)
+
+                    written = True
+                except Exception as e:
+                    log_exception(e)
+                finally:
+                    if generation == self._generation:
+                        if written:
+                            self._disk_queue.append((file_index, count))
+                        else:
+                            self._backlog_frames -= count
+
+                        self._event.set()
+        finally:
+            if generation == self._generation:
+                self._writing = False
 
     async def clear(self) -> None:
         """
         Clear all internal buffers and stop any operations.
         """
 
-        self._generation += 1
-        self._shutdown = True
+        async with self._clear_lock:
+            tasks: list[asyncio.Task[None]] = [
+                task for task in (self._read_task, self._write_task)
+                if task is not None and not task.done()
+            ]
 
-        if self._write_task:
-            self._write_queue.put_nowait(None)
+            self._generation += 1
+            self._clearing = True
 
-            try:
-                await asyncio.wait_for(self._write_task, 2.0)
-            except (asyncio.CancelledError, asyncio.TimeoutError) as e:
-                log_exception(e)
-                self._write_task.cancel()
+            self._live_buffer = asyncio.Queue()
+            self._active_chunk = []
+            self._write_queue.clear()
+            self._disk_queue.clear()
+            self._backlog_frames = 0
 
-                try:
-                    await self._write_task
-                except asyncio.CancelledError as e:
-                    log_exception(e)
-                    pass
-
-                self._write_task = None
-
-        async with self._read_lock:
-            if self._read_task:
-                self._read_task.cancel()
-
-                try:
-                    await self._read_task
-                except asyncio.CancelledError as e:
-                    log_exception(e)
-                    pass
-
-                self._read_task = None
-
-        self._event.clear()
-        self._eos_written = False
-        self._eos_emitted = False
-        self._refilling = False
-        self._file_index = 0
-
-        self._chunk_frame_count = 0
-        self._chunk_buffer.clear()
-        self._active_chunk.clear()
-
-        self._live_buffer = asyncio.Queue()
-        self._write_queue = asyncio.Queue()
-
-        if self._connection._config.buffer.mode == BufferMode.DISK:
-            while self._disk_queue:
-                index: int = self._disk_queue.popleft()
-                path: str = f"wavecache/{self._connection._guild_id}/{index}.wcf"
-
-                try:
-                    if os.path.exists(path):
-                        os.remove(path)
-                except OSError as e:
-                    log_exception(e)
-                    pass
+            self._refilling = False
+            self._writing = False
+            self._eos_written = False
+            self._read_task = None
+            self._write_task = None
+            self._event.clear()
 
             try:
-                cache_dir: str = f"wavecache/{self._connection._guild_id}"
-                if os.path.exists(cache_dir):
-                    for filename in os.listdir(cache_dir):
-                        if not filename.endswith(".wcf"):
-                            continue
+                if tasks:
+                    _, stuck = await asyncio.wait(tasks, timeout=2.0)
 
-                        try:
-                            os.remove(os.path.join(cache_dir, filename))
-                        except OSError as e:
-                            log_exception(e)
-                            pass
-            except OSError as e:
-                log_exception(e)
-                pass
+                    for task in stuck:
+                        task.cancel()
 
-        self._shutdown = False
+                    if stuck:
+                        await asyncio.gather(*stuck, return_exceptions=True)
+            finally:
+                if self._is_disk:
+                    self._delete_cache()
 
-        if self._connection._config.buffer.mode == BufferMode.DISK:
-            self._write_task = self._connection._client._tasks.create(self._disk_writer(), name="store-writer")
+                self._clearing = False
+                self._start_writer()
 
     async def fetch_frame(self) -> bytes | None:
         """
-        Fetch the next available frame.
+        Fetch the next available frame, waiting for one if necessary.
+
+        Returns
+        -------
+        bytes | None
+            The next frame, or `None` if the stream has ended.
         """
 
         while True:
+            if self._is_disk:
+                self._refill()
+
             if not self._live_buffer.empty():
                 frame: bytes | None = self._live_buffer.get_nowait()
 
-                if self._connection._config.buffer.mode == BufferMode.DISK and self._live_buffer.qsize() <= self._low_mark and self._disk_queue:
-                    if self._read_task is None or self._read_task.done():
-                        self._read_task = self._connection._client._tasks.create(self._read_chunk(), name="store-reader")
+                if frame is None:
+                    self._eos_written = False
 
                 return frame
 
-            if self._eos_written and not self._disk_queue and not self._refilling:
-                if not self._eos_emitted:
-                    self._eos_emitted = True
-
+            if self._is_disk and self._eos_written and not self._backlog_frames:
                 return None
 
             self._event.clear()
@@ -271,7 +280,7 @@ class FrameStore:
         Parameters
         ----------
         frame : bytes | None
-            The frame to store.
+            The frame to store, or `None` to mark the end of the stream.
         generation : int
             The current source's generation ID, to prevent stale audio from extended FFmpeg processes.
 
@@ -284,49 +293,23 @@ class FrameStore:
         if generation != self._generation:
             return False
 
-        if self._connection._config.buffer.mode == BufferMode.MEMORY:
-            self._live_buffer.put_nowait(frame)
-            self._event.set()
-            return True
-
         if frame is None:
             self._eos_written = True
 
-            if self._active_chunk:
-                self._file_index += 1
-                chunk_copy: bytearray = bytearray(self._active_chunk)
-                self._active_chunk.clear()
-                self._chunk_frame_count = 0
-                self._write_queue.put_nowait((self._file_index, chunk_copy))
-
-            if not self._disk_queue and self._write_queue.empty():
+            if not self._is_disk:
                 self._live_buffer.put_nowait(None)
-
-            self._event.set()
-            return True
-
-        has_backlog: bool = bool(self._disk_queue) or bool(self._active_chunk)
-
-        if not has_backlog and self._live_buffer.qsize() < self._high_mark:
+        elif not self._is_disk or (
+            not self._backlog_frames and self._live_buffer.qsize() < self._high_mark
+        ):
             self._live_buffer.put_nowait(frame)
-            self._event.set()
-            return True
+        else:
+            self._active_chunk.append(frame)
+            self._backlog_frames += 1
 
-        frame_data: bytes = len(frame).to_bytes(2, "big") + frame
-        self._active_chunk.extend(frame_data)
-        self._chunk_frame_count += 1
+            if len(self._active_chunk) >= self._chunk_frame_limit:
+                self._queue_active_chunk()
 
-        if self._chunk_frame_count >= self._chunk_frame_limit:
-            self._file_index += 1
-            self._active_chunk, self._chunk_buffer = self._chunk_buffer, self._active_chunk
-
-            self._write_queue.put_nowait((self._file_index, self._chunk_buffer))
-
-            self._active_chunk.clear()
-            self._chunk_frame_count = 0
-
-            self._event.set()
-
+        self._event.set()
         return True
 
     async def wait(self, *, frames: int = 0) -> None:
@@ -337,13 +320,12 @@ class FrameStore:
         ----------
         frames : int
             If provided, the minimum amount of frames in store before continuing.
+            If the stream ends with fewer frames than this, this returns anyway.
         """
 
-        while True:
-            available: int = self._live_buffer.qsize() + len(self._disk_queue)
-
-            if available >= frames or (self._eos_written and not self._disk_queue):
-                return
-
+        while (
+            not self._eos_written
+            and self._live_buffer.qsize() + self._backlog_frames < frames
+        ):
             self._event.clear()
             await self._event.wait()

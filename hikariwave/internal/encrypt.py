@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from hikariwave.internal.constants import Audio
 
 import nacl.secret as secret
 import struct
@@ -108,7 +107,6 @@ class Encrypt:
         """
 
         packet_nonce: bytes = struct.pack("<I", nonce) + (b"\x00" * 8)
-        nonce = (nonce + 1) % Audio.BIT_32U
 
         return header + AESGCM(secret_key).encrypt(packet_nonce, audio, header) + packet_nonce[:4]
 
@@ -136,6 +134,5 @@ class Encrypt:
 
         packet_nonce: bytearray = bytearray(24)
         packet_nonce[:4] = struct.pack("<I", nonce)
-        nonce = (nonce + 1) % Audio.BIT_32U
 
         return header + secret.Aead(secret_key).encrypt(audio, header, bytes(packet_nonce)).ciphertext + packet_nonce[:4]

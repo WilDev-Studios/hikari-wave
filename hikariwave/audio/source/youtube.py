@@ -37,8 +37,9 @@ class YouTubeAudioSource(AudioSource):
         "_volume",
         "_content",
         "_headers",
+        "_media_task",
         "_metadata",
-        "_future",
+        "_metadata_task",
     )
 
     def __init__(
@@ -197,7 +198,7 @@ class YouTubeAudioSource(AudioSource):
             The internal video media URL used for playback.
         """
 
-        if self._media_task:
+        if self._media_task and not self._media_task.done():
             await self._media_task
             return self.url_media
 
@@ -220,7 +221,7 @@ class YouTubeAudioSource(AudioSource):
             The metadata of this video, once discovered.
         """
 
-        if self._metadata_task:
+        if self._metadata_task and not self._metadata_task.done():
             await self._metadata_task
             return self.metadata
 
