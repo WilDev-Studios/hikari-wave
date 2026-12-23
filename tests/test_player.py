@@ -147,3 +147,20 @@ def test_failed_results_explain_why(server):
         assert (await player.pause()).reason is ResultReason.PAUSED
 
     with_player(server, test)
+
+def test_timestamps_include_silence_between_audio(server):
+    async def test(player, bot):
+        await player.play(FakeSource(5))
+        await until(lambda: "AudioEndEvent" in bot.names())
+        await asyncio.sleep(0.5)
+
+        await player.play(FakeSource(5))
+        await until(lambda: bot.names().count("AudioEndEvent") == 2)
+
+        headers = [struct.unpack(">BBHII", packet[:RTP_HEADER_SIZE]) for packet in server.packets]
+        gap = (headers[10][3] - headers[9][3]) / Audio.SAMPLING_RATE
+
+        assert headers[10][2] == headers[9][2] + 1
+        assert 0.45 < gap < 1
+
+    with_player(server, test)

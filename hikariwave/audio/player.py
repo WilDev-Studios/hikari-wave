@@ -71,7 +71,7 @@ class AudioPlayer:
 
     __slots__ = (
         "_connection", "_store",
-        "_current", "_nonce", "_sequence", "_timestamp", "_frames",
+        "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_priority",
         "_state", "_player_task",
         "_queue", "_history", "_encoders", "_error",
@@ -100,6 +100,7 @@ class AudioPlayer:
         self._sequence: int = 0
         self._timestamp: int = 0
         self._frames: int = 0
+        self._last_sent: float | None = None
 
         self._volume: float | int | str | None = None
         self._priority: bool = False
@@ -282,6 +283,8 @@ class AudioPlayer:
         return sys.maxsize if limit is None else max(0, limit - len(self._queue))
 
     async def __send_opus(self, opus: bytes) -> None:
+        self.__skip_gap()
+
         encrypted: bytes | None = self._connection._gateway._dave.encrypt_opus(opus)
         if encrypted is None:
             self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) & Audio.BIT_32U
@@ -304,6 +307,17 @@ class AudioPlayer:
         for _ in range(5):
             await self.__send_opus(b"\xF8\xFF\xFE")
             await asyncio.sleep(Audio.FRAME_LENGTH / 1000)
+
+    def __skip_gap(self) -> None:
+        now: float = time.perf_counter()
+
+        if self._last_sent is not None:
+            missed: int = int((now - self._last_sent) * 1000 / Audio.FRAME_LENGTH) - 1
+
+            if missed >= 3:
+                self._timestamp = (self._timestamp + missed * Audio.SAMPLES_PER_FRAME) & Audio.BIT_32U
+
+        self._last_sent = now
 
     async def add_queue(
         self,
