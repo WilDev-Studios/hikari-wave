@@ -206,6 +206,7 @@ class VoiceGateway:
                             await self._dave.handle_prepare_epoch(
                                 payload_json.get("transition_id"),
                                 payload_json.get("epoch"),
+                                payload_json.get("protocol_version"),
                             )
                         case _:
                             logger.debug(f"Received undocumented voice gateway operation: `{opcode}`")

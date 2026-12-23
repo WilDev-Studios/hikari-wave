@@ -88,12 +88,32 @@ class DAVEManager:
 
         return *struct.unpack_from(">HB", frame, 0), frame[3:]
 
+    async def __prepare_group_transition(
+        self,
+        transition_id: int,
+    ) -> None:
+        self._session.prepare_transition(transition_id, self._protocol_version)
+
+        if transition_id == 0:
+            self._last_transition_id = transition_id
+        else:
+            self._pending_transitions[transition_id] = self._protocol_version
+            await self.__send_transition_ready(transition_id)
+
     async def __reinit(self) -> None:
         if self._protocol_version > 0:
             if self._session:
-                self._session.reinit(self._protocol_version, int(self._gateway._connection._client._bot_id), int(self._gateway._connection._channel_id))
+                self._session.reinit(
+                    self._protocol_version,
+                    int(self._gateway._connection._client._bot_id),
+                    int(self._gateway._connection._channel_id),
+                )
             else:
-                self._session = davey.DaveSession(self._protocol_version, int(self._gateway._connection._client._bot_id), int(self._gateway._connection._channel_id))
+                self._session = davey.DaveSession(
+                    self._protocol_version,
+                    int(self._gateway._connection._client._bot_id),
+                    int(self._gateway._connection._channel_id),
+                )
 
             await self.__send_key_package()
         else:
@@ -113,16 +133,16 @@ class DAVEManager:
 
     async def __send_invalid_commit_welcome(
         self,
+        transition_id: int,
     ) -> None:
-        if self._session:
-            self._session.reset()
-
         await self._gateway._websocket.send_json({
             "op": Opcode.DAVE_MLS_INVALID_COMMIT_WELCOME,
-            'd': {},
+            'd': {
+                "transition_id": transition_id,
+            },
         })
 
-        await self.__send_key_package()
+        await self.__reinit()
 
     async def __send_key_package(self) -> None:
         if not self._session:
@@ -144,6 +164,11 @@ class DAVEManager:
                 "transition_id": transition_id,
             }
         })
+
+    @property
+    def can_encrypt(self) -> bool:
+        """Check if `DAVE` is in use and has a key to encrypt with."""
+        return self._protocol_version > 0 and self._session is not None and self._session.can_encrypt
 
     def decrypt(
         self,
@@ -195,7 +220,7 @@ class DAVEManager:
             The encrypted Opus audio - Untouched if `DAVE` not ready.
         """
 
-        if not self.ready:
+        if not self.can_encrypt:
             return opus
 
         try:
@@ -256,18 +281,16 @@ class DAVEManager:
         commit: bytes = payload[2:]
 
         try:
-            self._session.process_commit(commit)
+            if not self._session.process_commit(commit):
+                logger.debug(f"Commit ignored: TransitionID={transition_id}")
+                return
 
-            if transition_id == 0:
-                self._last_transition_id = transition_id
-            else:
-                self._pending_transitions[transition_id] = self._protocol_version
-                await self.__send_transition_ready(transition_id)
+            await self.__prepare_group_transition(transition_id)
         except Exception as e:
             log_exception(e)
 
             logger.error(f"Failed to process commit: {e}")
-            await self.__send_invalid_commit_welcome()
+            await self.__send_invalid_commit_welcome(transition_id)
 
     async def handle_execute_transition(
         self,
@@ -285,6 +308,9 @@ class DAVEManager:
         if transition_id not in self._pending_transitions:
             logger.warning(f"Received execute transition, but no pending transition for {transition_id}")
             return
+
+        if self._session:
+            self._session.execute_transition(transition_id)
 
         old_version: int = self._protocol_version
         self._protocol_version = self._pending_transitions[transition_id]
@@ -308,6 +334,7 @@ class DAVEManager:
         self,
         transition_id: int,
         epoch_id: int,
+        protocol_version: int | None = None,
     ) -> None:
         """
         Handle an epoch transition preparation.
@@ -318,9 +345,14 @@ class DAVEManager:
             The transition identifier.
         epoch_id : int
             The MLS epoch identifier.
+        protocol_version : int | None
+            If provided, the protocol version the new epoch will use.
         """
 
         if epoch_id == 1:
+            if protocol_version is not None:
+                self._protocol_version = protocol_version
+
             await self.__reinit()
 
     async def handle_prepare_transition(
@@ -341,12 +373,15 @@ class DAVEManager:
 
         self._pending_transitions[transition_id] = protocol_version
 
+        if self._session:
+            if transition_id == 0:
+                self._session.set_passthrough_mode(True, 24)
+
+            self._session.prepare_transition(transition_id, protocol_version)
+
         if transition_id == 0:
             await self.handle_execute_transition(transition_id)
             return
-
-        if protocol_version == 0 and self._session:
-            self._session.set_passthrough_mode(True, 24)
 
         await self.__send_transition_ready(transition_id)
 
@@ -409,17 +444,12 @@ class DAVEManager:
 
         try:
             self._session.process_welcome(welcome)
-
-            if transition_id == 0:
-                self._last_transition_id = transition_id
-            else:
-                self._pending_transitions[transition_id] = self._protocol_version
-                await self.__send_transition_ready(transition_id)
+            await self.__prepare_group_transition(transition_id)
         except Exception as e:
             log_exception(e)
 
             logger.error(f"Failed to process welcome {transition_id}: {e}")
-            await self.__send_invalid_commit_welcome()
+            await self.__send_invalid_commit_welcome(transition_id)
 
     async def initialize_session(
         self,
@@ -442,7 +472,7 @@ class DAVEManager:
     @property
     def ready(self) -> bool:
         """Check if `DAVE` is ready for encryption/decryption."""
-        return self._session is not None and self._session.ready
+        return self._protocol_version > 0 and self._session is not None and self._session.ready
 
     @property
     def session(self) -> davey.DaveSession | None:
@@ -466,7 +496,12 @@ class DAVEManager:
             logger.warning("Cannot set external sender: no DAVE session initialized")
             return
 
-        self._session.set_external_sender(external_sender_data)
+        try:
+            self._session.set_external_sender(external_sender_data)
+        except Exception as e:
+            log_exception(e)
+
+            logger.error(f"Failed to set external sender: {e}")
 
     @property
     def voice_privacy_code(self) -> str | None:
