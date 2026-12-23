@@ -24,6 +24,7 @@ For full details, click a specific version.
 - YouTube support is now optional. Install with `pip install "hikari-wave[youtube]"`.
 - YouTube metadata is no longer automatically resolved upon source initialization.
 - Custom audio sources are now supported.
+- Failed results are now falsy.
 - Miscellaneous fixes and changes.
 
 [View pre-release changelog ->](0.8.0a1.md)

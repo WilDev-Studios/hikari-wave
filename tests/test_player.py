@@ -6,6 +6,7 @@ from fakes import CHANNEL_ID, GUILD_ID, RTP_HEADER_SIZE, FakeSource, make_client
 from hikariwave.audio.player import AudioPlaybackState
 from hikariwave.internal.constants import Audio, Opcode
 from hikariwave.internal.encrypt import Encrypt
+from hikariwave.internal.result import ResultReason
 
 import asyncio
 import pytest
@@ -128,5 +129,21 @@ def test_resume_speaks_and_continues_immediately(server):
 
         speaking = [data["speaking"] for opcode, data in server.received if opcode == Opcode.SPEAKING]
         assert [bool(value) for value in speaking] == [True, False, True]
+
+    with_player(server, test)
+
+def test_failed_results_explain_why(server):
+    async def test(player, bot):
+        for action in (player.next, player.pause, player.resume):
+            result = await action()
+            assert not result
+            assert result.reason is ResultReason.NO_TRACK
+
+        assert await player.play(FakeSource())
+        await until(lambda: player.is_playing)
+        assert (await player.resume()).reason is ResultReason.PLAYING
+
+        assert await player.pause()
+        assert (await player.pause()).reason is ResultReason.PAUSED
 
     with_player(server, test)

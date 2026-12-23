@@ -140,6 +140,13 @@ class AudioPlayer:
             self._connection._ssrc,
         )
 
+    def __invalid_reason(self) -> ResultReason:
+        return {
+            AudioPlaybackState.IDLE: ResultReason.NO_TRACK,
+            AudioPlaybackState.PAUSED: ResultReason.PAUSED,
+            AudioPlaybackState.PLAYING: ResultReason.PLAYING,
+        }.get(self._state, ResultReason.INVALID)
+
     async def __player(self, origin: AudioOrigin) -> bool:
         await self._connection._client._ffmpeg.submit(self._current, self._connection)
         await self._store.wait(frames=5)
@@ -475,7 +482,7 @@ class AudioPlayer:
 
         async with self._lock:
             if self._state not in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
-                return Result.failed(ResultReason.INVALID)
+                return Result.failed(self.__invalid_reason())
 
             self._state = AudioPlaybackState.STOPPING
             self._event_pause.set()
@@ -494,7 +501,7 @@ class AudioPlayer:
 
         async with self._lock:
             if self._state != AudioPlaybackState.PLAYING:
-                return Result.failed(ResultReason.INVALID)
+                return Result.failed(self.__invalid_reason())
 
             self._state = AudioPlaybackState.PAUSED
             self._event_pause.clear()
@@ -667,7 +674,7 @@ class AudioPlayer:
 
         async with self._lock:
             if self._state != AudioPlaybackState.PAUSED:
-                return Result.failed(ResultReason.INVALID)
+                return Result.failed(self.__invalid_reason())
 
             await self._connection._gateway.set_speaking(True, self._priority)
 
