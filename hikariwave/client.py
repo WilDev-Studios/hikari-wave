@@ -43,7 +43,7 @@ class VoiceClient:
     __slots__ = (
         "_bot", "_bot_id",
         "_accepting", "_config", "_cache",
-        "_connections", "_connectionsr",
+        "_connections", "_connectionsr", "_connecting",
         "_event_factory", "_ffmpeg", "_tasks",
     )
 
@@ -132,6 +132,7 @@ class VoiceClient:
 
         self._connections:  dict[GuildID, VoiceConnection] = {}
         self._connectionsr: dict[ChannelID, GuildID] = {}
+        self._connecting:   dict[GuildID, tuple[ChannelID, asyncio.Task[VoiceConnection]]] = {}
 
         self._event_factory: EventFactory = EventFactory(self._bot)
         self._ffmpeg: FFmpegPool = FFmpegPool(self._config._ffmpeg._max_core, self._config._ffmpeg._max_total)
@@ -193,6 +194,11 @@ class VoiceClient:
         *,
         leave: bool = True,
     ) -> None:
+        if guild_id in self._connecting:
+            _, task = self._connecting[guild_id]
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
         if guild_id not in self._connections:
             return
 
@@ -246,6 +252,29 @@ class VoiceClient:
         except TimeoutError as e:
             error: str = "Voice server/state update timed out"
             raise GatewayError(error) from e
+
+    async def __start(
+        self,
+        guild_id: hikari.Snowflake,
+        channel_id: hikari.Snowflake,
+        mute: bool,
+        deaf: bool,
+    ) -> VoiceConnection:
+        task: asyncio.Task[VoiceConnection] = asyncio.create_task(
+            self.__connect(guild_id, channel_id, mute, deaf), name="client-connect",
+        )
+        self._connecting[guild_id] = (channel_id, task)
+
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if task.cancelled() and not asyncio.current_task().cancelling():
+                error: str = "Disconnected before the connection was ready"
+                raise ClientError(error) from None
+
+            raise
+        finally:
+            self._connecting.pop(guild_id, None)
 
     async def __teardown(
         self,
@@ -330,7 +359,7 @@ class VoiceClient:
         logger.info("Voice client signalled to shut down; disconnecting and cleaning up...")
 
         await asyncio.gather(
-            *(self.__disconnect(guild_id) for guild_id in self._connections.keys())
+            *(self.__disconnect(guild_id) for guild_id in {*self._connections, *self._connecting})
         )
 
         if self._connectionsr:
@@ -402,7 +431,7 @@ class VoiceClient:
             f"Connecting to a voice channel: GuildID={guild_id}, ChannelID={channel_id}, Mute={mute}, Deaf={deaf}"
         )
 
-        return await self.__connect(guild_id, channel_id, mute, deaf)
+        return await self.__start(guild_id, channel_id, mute, deaf)
 
     @property
     def connections(self) -> Mapping[GuildID, VoiceConnection]:
@@ -451,6 +480,9 @@ class VoiceClient:
 
         if channel_id:
             guild_id = self._connectionsr.get(hikari.Snowflake(channel_id))
+
+            if guild_id is None:
+                guild_id = next((guild for guild, (channel, _) in self._connecting.items() if channel == channel_id), None)
 
         if guild_id is None:
             error: str = "No active connection to the guild/channel exists"
@@ -591,9 +623,9 @@ class VoiceClient:
             f"Moving voice channels: GuildID={guild_id}, NewChannelID={new_channel_id}, OldChannelID={connection.channel_id}"
         )
 
-        return await self.__connect(
+        return await self.__start(
             guild_id,
-            new_channel_id,
+            hikari.Snowflake(new_channel_id),
             mute,
             deaf,
         )
