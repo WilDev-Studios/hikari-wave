@@ -50,7 +50,7 @@ Ensure [FFmpeg](https://ffmpeg.org/download.html) is installed and available in 
 ### YouTube Support
 
 ```bash
-pip install hikari-wave[youtube]
+pip install "hikari-wave[youtube]"
 ```
 
 `yt-dlp` also recommends installing [Deno](https://deno.land) for full YouTube support.
