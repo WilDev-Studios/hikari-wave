@@ -255,7 +255,7 @@ class AudioPlayer:
     async def __send_opus(self, opus: bytes) -> None:
         encrypted: bytes | None = self._connection._gateway._dave.encrypt_opus(opus)
         if encrypted is None:
-            self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) % Audio.BIT_32U
+            self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) & Audio.BIT_32U
             return
 
         packet: bytes = self._connection._encryption_mode(
@@ -265,9 +265,9 @@ class AudioPlayer:
             encrypted,
         )
 
-        self._nonce = (self._nonce + 1) % Audio.BIT_32U
-        self._sequence = (self._sequence + 1) % Audio.BIT_16U
-        self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) % Audio.BIT_32U
+        self._nonce = (self._nonce + 1) & Audio.BIT_32U
+        self._sequence = (self._sequence + 1) & Audio.BIT_16U
+        self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) & Audio.BIT_32U
 
         await self._connection._server.send(packet)
 
