@@ -139,8 +139,6 @@ class AudioPlayer:
         )
 
     async def __player(self, origin: AudioOrigin) -> bool:
-        self._current._volume = self._current._volume or self._volume
-
         await self._connection._client._ffmpeg.submit(self._current, self._connection)
         await self._store.wait(frames=5)
 

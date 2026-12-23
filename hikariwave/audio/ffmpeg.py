@@ -117,7 +117,12 @@ class FFmpegWorker:
 
             bitrate: str = source._bitrate or connection._config.bitrate
             channels: int = source._channels or connection._config.channels
-            volume: float | str = source._volume or connection._config.volume
+
+            volume: float | str = connection._config.volume
+            if source._volume is not None:
+                volume = source._volume
+            elif connection._player._volume is not None:
+                volume = connection._player._volume
 
             args: list[str] = [
                 connection._client._config._ffmpeg._path,
