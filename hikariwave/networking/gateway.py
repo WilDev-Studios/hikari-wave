@@ -192,7 +192,7 @@ class VoiceGateway:
                         case Opcode.RESUMED:
                             self._state = GatewayState.CONNECTED
 
-                            logger.debug(f"Voice gateway session resumed: Session={self._connection._session_id}, Token={self._connection._token}")
+                            logger.debug(f"Voice gateway session resumed: Session={self._connection._session_id}")
 
                             await self.__callback(Opcode.RESUMED, GatewayPayload())
                         case Opcode.CLIENTS_CONNECT:...
