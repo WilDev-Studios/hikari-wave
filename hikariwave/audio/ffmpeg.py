@@ -299,7 +299,7 @@ class FFmpegPool:
 
     __slots__ = (
         "_enabled",
-        "_max", "_total", "_min",
+        "_max", "_total",
         "_available", "_unavailable",
     )
 
@@ -319,7 +319,6 @@ class FFmpegPool:
 
         self._max: int = min(max_global, os.cpu_count() * max_per_core)
         self._total: int = 0
-        self._min: int = 0
 
         self._available: asyncio.Queue[FFmpegWorker] = asyncio.Queue()
         self._unavailable: set[FFmpegWorker] = set()
@@ -358,15 +357,17 @@ class FFmpegPool:
                 log_exception(e)
                 logger.exception("FFmpeg worker crashed")
                 await connection._player._store.store_frame(None, generation)
-            finally:
-                self._unavailable.remove(worker)
 
-                if self._total > self._min:
-                    self._total -= 1
-                else:
-                    await self._available.put(worker)
+        def _release(_: asyncio.Task[None]) -> None:
+            if worker not in self._unavailable:
+                return
+
+            self._unavailable.remove(worker)
+            self._available.put_nowait(worker)
 
         encoder: asyncio.Task[None] = connection._client._tasks.create(_run(), name="ffmpeg-encoder")
+        encoder.add_done_callback(_release)
+
         connection._player._encoders.add(encoder)
         encoder.add_done_callback(connection._player._encoders.discard)
 
