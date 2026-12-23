@@ -184,6 +184,8 @@ class FrameStore:
                 written: bool = False
 
                 try:
+                    os.makedirs(self._cache_dir, exist_ok=True)
+
                     async with aiofiles.open(self._chunk_path(file_index), "wb") as file:
                         await file.write(data)
 

@@ -159,6 +159,10 @@ class AudioPlayer:
                 await self._event_pause.wait()
                 start_time = None
 
+            if not self._connection._online.is_set():
+                await self._connection._online.wait()
+                start_time = None
+
             if self._state == AudioPlaybackState.STOPPING:
                 break
 

@@ -4,10 +4,12 @@ from collections.abc import Callable
 from enum import IntEnum
 from hikariwave.audio.player import AudioPlayer
 from hikariwave.config import Config
+from hikariwave.event.events.voice import VoiceReconnectEvent
 from hikariwave.internal.constants import (
     Constants,
     Opcode,
 )
+from hikariwave.internal.dev import log_exception
 from hikariwave.internal.encrypt import Encrypt
 from hikariwave.internal.error import (
     GatewayError,
@@ -20,8 +22,8 @@ from hikariwave.internal.signal import (
     ResumeSignal,
 )
 from hikariwave.networking.gateway import (
+    GatewayPayload,
     GatewayReadyPayload,
-    GatewayReport,
     GatewaySessionDescriptionPayload,
     VoiceGateway,
 )
@@ -56,7 +58,7 @@ class VoiceConnection:
 
     __slots__ = (
         "_client", "_guild_id", "_channel_id", "_endpoint", "_session_id", "_token", "_config",
-        "_ready", "_failure", "_server", "_gateway",
+        "_ready", "_failure", "_online", "_new_server", "_mute", "_deaf", "_server", "_gateway",
         "_lock", "_state",
         "_reports", "_report_task",
         "_ssrc", "_encryption_mode", "_decryption_mode", "_secret",
@@ -101,15 +103,21 @@ class VoiceConnection:
 
         self._ready: asyncio.Event = asyncio.Event()
         self._failure: Exception | None = None
+        self._online: asyncio.Event = asyncio.Event()
+        self._new_server: asyncio.Event = asyncio.Event()
+
+        self._mute: bool = False
+        self._deaf: bool = False
         self._server: VoiceServer = VoiceServer(self)
         self._gateway: VoiceGateway = VoiceGateway(self)
         self._gateway.set_callback(Opcode.READY, self.__gateway_ready)
         self._gateway.set_callback(Opcode.SESSION_DESCRIPTION, self.__gateway_session_description)
+        self._gateway.set_callback(Opcode.RESUMED, self.__gateway_resumed)
 
         self._lock: asyncio.Lock = asyncio.Lock()
         self._state: ConnectionState = ConnectionState.DISCONNECTED
 
-        self._reports: asyncio.Queue[GatewayReport] = asyncio.Queue()
+        self._reports: asyncio.Queue[DisconnectSignal | ReconnectSignal | ResumeSignal] = asyncio.Queue()
         self._report_task: asyncio.Task[None] = None
 
         self._ssrc: int = None
@@ -208,6 +216,9 @@ class VoiceConnection:
                 logger.exception("Voice resume failed, attempting reconnect...")
                 await self.__gateway_disconnect()
 
+    async def __gateway_resumed(self, _: GatewayPayload) -> None:
+        self._ready.set()
+
     async def __gateway_session_description(self, payload: GatewaySessionDescriptionPayload) -> None:
         self._encryption_mode = getattr(Encrypt, f"encrypt_{payload.mode}")
         self._decryption_mode = getattr(Encrypt, f"decrypt_{payload.mode}")
@@ -216,53 +227,135 @@ class VoiceConnection:
         self._ready.set()
 
     async def __loop_reports(self) -> None:
-        try:
-            while True:
-                report: GatewayReport = await self._reports.get()
+        while True:
+            signal: DisconnectSignal | ReconnectSignal | ResumeSignal = await self._reports.get()
 
-                if isinstance(report, DisconnectSignal):
-                    await self.__gateway_disconnect()
-                elif isinstance(report, ReconnectSignal):
-                    await self.__gateway_reconnect()
-                elif isinstance(report, ResumeSignal):
-                    await self.__gateway_resume()
-        except asyncio.CancelledError:
+            if isinstance(signal, DisconnectSignal):
+                self._online.clear()
+
+                try:
+                    await asyncio.wait_for(self._new_server.wait(), 5.0)
+                    recovered: bool = await self.__recover(False)
+                except TimeoutError:
+                    recovered: bool = False
+            else:
+                recovered: bool = await self.__recover(isinstance(signal, ResumeSignal))
+
+            if recovered:
+                continue
+
+            logger.error(f"Voice connection lost: GuildID={self._guild_id}, ChannelID={self._channel_id}")
+            await self._client._connection_lost(self)
             return
+
+    async def __open(self, *, resume_from: int | None = None) -> None:
+        self._ready.clear()
+        self._failure = None
+
+        try:
+            async with asyncio.timeout(15.0):
+                await self._gateway.connect(f"{self._endpoint}/?v={Constants.GATEWAY_VERSION}", resume_from=resume_from)
+                await self._ready.wait()
+        except TimeoutError as e:
+            error: str = "Voice gateway connection timed out"
+            raise GatewayError(error) from e
+
+        if self._failure:
+            error: str = "Could not connect to the voice server"
+            raise GatewayError(error) from self._failure
+
+    async def __recover(self, resume: bool) -> bool:
+        ATTEMPTS: int = 5
+
+        self._online.clear()
+
+        async with self._lock:
+            self._state = ConnectionState.CONNECTING
+
+            while not self._reports.empty():
+                self._reports.get_nowait()
+
+            for attempt in range(1, ATTEMPTS + 1):
+                self._failure = None
+
+                if self._new_server.is_set():
+                    resume = False
+                    logger.info("Voice server changed; switching to the new one")
+                else:
+                    logger.warning(f"Voice connection interrupted; {'resuming' if resume else 'reconnecting'} (attempt {attempt} / {ATTEMPTS})")
+
+                try:
+                    sequence: int = self._gateway._sequence
+                    await self._gateway.disconnect()
+
+                    if resume:
+                        await self.__open(resume_from=sequence)
+                    else:
+                        await self._server.disconnect()
+
+                        if not self._new_server.is_set():
+                            await self._client._refresh_session(self)
+
+                        self._new_server.clear()
+                        await self.__open()
+                except Exception as e:
+                    log_exception(e)
+
+                    if not resume and isinstance(self._failure, DisconnectSignal) and not self._new_server.is_set():
+                        return False
+
+                    resume = False
+
+                    if attempt < ATTEMPTS:
+                        await asyncio.sleep(min(2 ** (attempt - 1), 8))
+
+                    continue
+
+                self._state = ConnectionState.CONNECTED
+
+                if self._player.is_playing:
+                    await self._gateway.set_speaking(True, self._player._priority)
+
+                self._online.set()
+
+                if self._new_server.is_set():
+                    self._reports.put_nowait(ReconnectSignal())
+
+                logger.info("Voice connection recovered")
+                self._client._event_factory.emit(
+                    VoiceReconnectEvent,
+                    channel_id=self._channel_id,
+                    guild_id=self._guild_id,
+                )
+
+                return True
+
+        return False
 
     async def _connect(self) -> None:
         async with self._lock:
             if self._state != ConnectionState.DISCONNECTED:
                 return
 
-            self._ready.clear()
-            self._failure = None
             self._state = ConnectionState.CONNECTING
-
             self._report_task = self._client._tasks.create(self.__loop_reports(), name="connection-reports")
 
-            try:
-                async with asyncio.timeout(15.0):
-                    await self._gateway.connect(f"{self._endpoint}/?v={Constants.GATEWAY_VERSION}")
-                    await self._ready.wait()
-            except TimeoutError as e:
-                error: str = "Voice gateway connection timed out"
-                raise GatewayError(error) from e
-
-            if self._failure:
-                error: str = "Could not connect to the voice server"
-                raise GatewayError(error) from self._failure
+            await self.__open()
 
             self._state = ConnectionState.CONNECTED
+            self._online.set()
 
     async def _disconnect(self) -> None:
+        report_task: asyncio.Task[None] | None = self._report_task
+        self._report_task = None
+
+        if report_task and report_task is not asyncio.current_task():
+            report_task.cancel()
+            await asyncio.gather(report_task, return_exceptions=True)
+
         await self._player.stop()
 
         async with self._lock:
-            if self._report_task:
-                self._report_task.cancel()
-                await asyncio.gather(self._report_task, return_exceptions=True)
-                self._report_task = None
-
             if self._state not in (ConnectionState.CONNECTED, ConnectionState.CONNECTING):
                 return
 
@@ -274,7 +367,23 @@ class VoiceConnection:
             if self._gateway:
                 await self._gateway.disconnect()
 
+            self._online.clear()
             self._state = ConnectionState.DISCONNECTED
+
+    def _report(self, signal: DisconnectSignal | ReconnectSignal | ResumeSignal) -> None:
+        if self._state is ConnectionState.CONNECTING:
+            self._failure = signal
+            self._ready.set()
+        else:
+            self._reports.put_nowait(signal)
+
+    def _update_server(self, endpoint: str, token: str) -> None:
+        self._endpoint = endpoint
+        self._token = token
+        self._new_server.set()
+
+        if self._state is ConnectionState.CONNECTED:
+            self._reports.put_nowait(ReconnectSignal())
 
     @property
     def channel_id(self) -> hikari.Snowflake:

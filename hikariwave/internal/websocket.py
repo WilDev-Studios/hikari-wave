@@ -13,14 +13,10 @@ from hikariwave.internal.signal import (
 )
 from typing import TYPE_CHECKING
 
-import asyncio
+import json
 import logging
 import websockets
 
-try:
-    import orjson as json
-except ImportError:
-    import json
 
 if TYPE_CHECKING:
     from typing import Any
@@ -79,7 +75,7 @@ class Websocket:
             raise DisconnectSignal()
 
         if exception.rcvd is None:
-            raise ReconnectSignal()
+            raise ResumeSignal()
 
         code: int = exception.rcvd.code
 
@@ -150,11 +146,7 @@ class Websocket:
 
         try:
             self._websocket = await websockets.connect(url)
-        except (
-            asyncio.TimeoutError,
-            OSError,
-            websockets.InvalidHandshake
-        ) as e:
+        except (TimeoutError, OSError, websockets.InvalidHandshake) as e:
             log_exception(e)
             raise ReconnectSignal() from e
 
