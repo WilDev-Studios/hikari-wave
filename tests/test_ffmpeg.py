@@ -86,7 +86,7 @@ def test_broken_file_is_skipped(server, tmp_path):
     path = tmp_path / "broken.mp3"
     path.write_bytes(b"not audio")
 
-    assert asyncio.run(play_file(path)) == []
+    assert asyncio.run(play_file(path)) == ["AudioErrorEvent"]
     assert not server.packets
 
 @needs_ffmpeg

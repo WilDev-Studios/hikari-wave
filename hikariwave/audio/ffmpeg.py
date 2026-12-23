@@ -388,6 +388,10 @@ class FFmpegPool:
             except Exception as e:
                 log_exception(e)
                 logger.exception("FFmpeg worker crashed")
+
+                if generation == connection._player._store._generation:
+                    connection._player._error = e
+
                 await connection._player._store.store_frame(None, generation)
 
         def _release(_: asyncio.Task[None]) -> None:
