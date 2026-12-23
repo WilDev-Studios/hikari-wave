@@ -127,6 +127,9 @@ class FFmpegWorker:
             if headers:
                 args.extend(["-headers", headers])
 
+            if isinstance(content, str) and content.startswith(("http://", "https://")):
+                args.extend(["-reconnect", '1', "-reconnect_streamed", '1', "-reconnect_delay_max", '5'])
+
             args.extend([
                 "-i", "pipe:0" if pipeable else content,
                 "-map", "0:a",

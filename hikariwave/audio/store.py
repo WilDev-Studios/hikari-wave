@@ -15,6 +15,9 @@ if TYPE_CHECKING:
 
 __all__ = ()
 
+
+MAX_BUFFERED_SECONDS: int = 600
+
 class FrameStore:
     """
     First-in, first-out frame buffer that can overflow to disk.
@@ -33,6 +36,7 @@ class FrameStore:
 
     __slots__ = (
         "_connection", "_live_buffer", "_generation", "_frames_per_second", "_memory_limit",
+        "_frame_limit", "_space",
         "_active_chunk", "_chunk_frame_limit", "_write_queue", "_disk_queue", "_backlog_frames",
         "_file_index", "_low_mark", "_high_mark", "_refilling", "_writing", "_clearing",
         "_clear_lock", "_eos_written", "_event", "_read_task", "_write_task",
@@ -58,6 +62,9 @@ class FrameStore:
             self._connection._config.buffer.duration * self._frames_per_second
             if self._is_disk and self._connection._config.buffer.duration else 0
         )
+
+        self._frame_limit: int = max(MAX_BUFFERED_SECONDS * self._frames_per_second, self._memory_limit * 2)
+        self._space: asyncio.Event = asyncio.Event()
 
         self._active_chunk: list[bytes] = []
         self._chunk_frame_limit: int = self._memory_limit
@@ -230,6 +237,7 @@ class FrameStore:
             self._read_task = None
             self._write_task = None
             self._event.clear()
+            self._space.set()
 
             try:
                 if tasks:
@@ -263,6 +271,7 @@ class FrameStore:
 
             if not self._live_buffer.empty():
                 frame: bytes | None = self._live_buffer.get_nowait()
+                self._space.set()
 
                 if frame is None:
                     self._eos_written = False
@@ -298,6 +307,13 @@ class FrameStore:
         bool
             If the frame was stored.
         """
+
+        while (
+            frame is not None and generation == self._generation and
+            self._live_buffer.qsize() + self._backlog_frames >= self._frame_limit
+        ):
+            self._space.clear()
+            await self._space.wait()
 
         if generation != self._generation:
             return False
