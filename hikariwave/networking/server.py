@@ -114,10 +114,16 @@ class RTPStats:
 
     def update(self, seq: int, timestamp: int, arrival_time: float) -> None:
         if self._last_seq is not None:
-            expected: int = (self._last_seq + 1) & Audio.BIT_16U
-            if seq != expected:
-                delta: int = (seq - expected) & Audio.BIT_16U
-                self._lost += delta
+            ahead: int = (seq - self._last_seq) & Audio.BIT_16U
+            if ahead == 0:
+                return
+
+            if ahead > Audio.BIT_16U // 2:
+                self._lost = max(0, self._lost - 1)
+                self._received += 1
+                return
+
+            self._lost += ahead - 1
 
         self._last_seq = seq
         self._received += 1
