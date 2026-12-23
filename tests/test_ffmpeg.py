@@ -7,6 +7,7 @@ from hikariwave.audio.ffmpeg import FFmpegPool, FFmpegWorker
 from hikariwave.audio.source import (
     AudioInput,
     AudioSource,
+    BufferAudioSource,
     FileAudioSource,
 )
 
@@ -141,3 +142,22 @@ def test_custom_source(server, tmp_path):
 
     assert asyncio.run(play_source(first)) == ["AudioBeginEvent", "AudioEndEvent"]
     assert asyncio.run(play_source(AudioSource())) == ["AudioErrorEvent"]
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name,options", [
+    ("audio.mp3", ()),
+    ("audio.m4a", ("-c:a", "aac", "-movflags", "faststart")),
+    ("audio.aac", ()),
+    ("audio.flac", ()),
+    ("audio.wav", ()),
+    ("opus.ogg", ("-c:a", "libopus")),
+    ("vorbis.ogg", ("-c:a", "libvorbis")),
+    ("opus.webm", ("-c:a", "libopus")),
+    ("vorbis.webm", ("-c:a", "libvorbis")),
+])
+def test_supported_formats(server, tmp_path, name, options):
+    path = tmp_path / name
+    make_audio(path, *options)
+
+    for source in (FileAudioSource(str(path)), BufferAudioSource(path.read_bytes())):
+        assert asyncio.run(play_source(source)) == ["AudioBeginEvent", "AudioEndEvent"]

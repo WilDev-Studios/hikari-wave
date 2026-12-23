@@ -95,6 +95,12 @@ That's it.
     - [X] YouTube
 - [X] Discord Audio/Video End-to-End Encryption (`DAVE`)
 
+## Supported Formats
+
+MP3, AAC, M4A (AAC), FLAC, WAV, Ogg (Opus/Vorbis), and WebM (Opus/Vorbis).
+
+Other formats may work through FFmpeg, but aren't guaranteed and may stop working in any release.
+
 ## Library Lifecycle
 
 See https://hikari-wave.wildevstudios.net/en/latest/pages/lifecycle for the full list of deprecated and experimental features.
