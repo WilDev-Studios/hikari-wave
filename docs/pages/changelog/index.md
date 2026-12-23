@@ -7,18 +7,9 @@ For full details, click a specific version.
     If you ever come across an issue during our `alpha`/`beta` stage, **please** notify us ASAP.
     We want to weed out as much issues as possible before our `1.0.0` release.
 
-## 0.9.0 (In Progress)
+## 0.8.0 (In Progress)
 
-### 0.9.0a1 (Staging)
-
-- `FFmpegConfig` renamed to `EncoderConfig`.
-- Player `history` and `queue` are now read-only.
-
-[View pre-release changelog ->](0.9.0a1.md)
-
-!!! warning "Contains breaking changes"
-
-### 0.8.0a1 (December 23rd, 2026)
+### 0.8.0a1 (Staging)
 
 - Dropped `Python` `3.10`, added `3.15`.
 - Additional `E2EE/DAVE Protocol Required` voice close code.
@@ -28,6 +19,8 @@ For full details, click a specific version.
 - `AudioPlayer`.`queue` now returns `Sequence[QueuedAudio]` rather than `list[AudioSource]`.
 - `AudioBeginOrigin` renamed to `AudioOrigin`.
 - `AudioPlayer` refactored; less bug-prone and more cryptographically secure.
+- `FFmpegConfig` renamed to `EncoderConfig`.
+- Player `history` and `queue` are now read-only.
 - Miscellaneous fixes and changes.
 
 [View pre-release changelog ->](0.8.0a1.md)
