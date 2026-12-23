@@ -428,7 +428,7 @@ class AudioPlayer:
 
     async def next(self) -> Result:
         """
-        Skip to the next audio in queue.
+        Skip the current audio, playing the next in queue, if any.
 
         Returns
         -------
@@ -439,9 +439,6 @@ class AudioPlayer:
         async with self._lock:
             if self._state not in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
                 return Result.failed(ResultReason.INVALID)
-
-            if not self._queue:
-                return Result.failed(ResultReason.EMPTY_QUEUE)
 
             self._state = AudioPlaybackState.STOPPING
             self._event_pause.set()
