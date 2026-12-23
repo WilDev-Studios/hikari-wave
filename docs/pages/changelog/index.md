@@ -9,7 +9,7 @@ For full details, click a specific version.
 
 ## 0.8.0 (In Progress)
 
-### 0.8.0a1 (Staging)
+### 0.8.0a1 (December 23rd, 2026)
 
 - Dropped `Python` `3.10`, added `3.15`.
 - Additional `E2EE/DAVE Protocol Required` voice close code.
