@@ -237,7 +237,7 @@ class VoiceGateway:
             return
 
     async def __signal(self, signal: DisconnectSignal | ReconnectSignal | ResumeSignal) -> None:
-        await self._connection._report(signal)
+        self._connection._report(signal)
 
     async def connect(self, url: str, *, resume_from: int | None = None) -> None:
         """
