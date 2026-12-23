@@ -746,6 +746,10 @@ class AudioPlayer:
         async with self._lock:
             self._queue.clear()
 
+            finished: AudioSource | None = self._current if self._state in (
+                AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED, AudioPlaybackState.STOPPING,
+            ) else None
+
             tasks: list[asyncio.Task[None]] = list(self._encoders)
             if self._player_task:
                 tasks.append(self._player_task)
@@ -762,6 +766,14 @@ class AudioPlayer:
             self._state = AudioPlaybackState.IDLE
 
             await self._store.clear()
+
+        if finished:
+            self._connection._client._event_factory.emit(
+                AudioEndEvent,
+                audio=finished,
+                channel_id=self._connection._channel_id,
+                guild_id=self._connection._guild_id,
+            )
 
         return Result.succeeded()
 
