@@ -13,7 +13,7 @@ For full details, click a specific version.
 
 - Dropped `Python` `3.10`, added `3.15`.
 - Additional `E2EE/DAVE Protocol Required` voice close code.
-- Recorded audio, via `MemberSpeechEvent` is accessible via the `ogg` property (and can be played as-is), or raw `opus`.
+- Recorded audio, via `MemberSpeechEvent` is accessible via the `ogg` property (and can be played as-is), or raw `opus`, as well as new `duration` property.
 - New media/metadata discovery system (new events, parameters, etc.).
 - `utils`.`YouTube` officially integrated with library; no longer experimental.
 - `AudioPlayer`.`queue` now returns `Sequence[QueuedAudio]` rather than `list[AudioSource]`.
