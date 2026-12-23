@@ -162,7 +162,7 @@ def test_audio_is_never_sent_unencrypted(monkeypatch, caplog):
         now = 100.0
         monkeypatch.setattr(dave_module, "time", SimpleNamespace(monotonic=lambda: now))
 
-        with caplog.at_level(logging.WARNING, logger="hikari-wave.dave"):
+        with caplog.at_level(logging.WARNING, logger="wave.dave"):
             assert harness.dave.encrypt_opus(b"a") is None
             assert not caplog.records
 
