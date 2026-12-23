@@ -16,9 +16,13 @@ from hikariwave.event.events.audio import (
 )
 from typing import Any, TYPE_CHECKING
 from weakref import WeakKeyDictionary
-from yt_dlp.YoutubeDL import YoutubeDL as YT
 
 import asyncio
+
+try:
+    from yt_dlp.YoutubeDL import YoutubeDL as YT
+except ImportError:
+    YT = None
 
 if TYPE_CHECKING:
     from hikariwave.connection import VoiceConnection
@@ -29,6 +33,15 @@ __all__ = ("YouTubeAudioSource",)
 MAX_METADATA_LOOKUPS: int = 3
 
 _metadata_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+def require_youtube() -> None:
+    """Raise a helpful error if the optional YouTube support isn't installed."""
+
+    if YT is not None:
+        return
+
+    error: str = "YouTube support isn't installed. Install it with: pip install hikari-wave[youtube]"
+    raise ImportError(error)
 
 class YouTubeAudioSource(AudioSource):
     """YouTube audio source implementation."""
@@ -86,6 +99,8 @@ class YouTubeAudioSource(AudioSource):
 
         Raises
         ------
+        ImportError
+            If `yt-dlp` is not installed. Install it with `hikari-wave[youtube]`.
         TypeError
             - If `url` is not `str`.
             - If `bitrate` is provided and not `str`.
@@ -100,6 +115,8 @@ class YouTubeAudioSource(AudioSource):
             - If `name` is provided and is empty.
             - If `volume` is provided and is either a `float` and is not positive or a `str` and does not end with `dB`, contain a number, or (if provided) doesn't begin with `-` or `+`.
         """
+
+        require_youtube()
 
         self._url: str = validate_content(url, "url", (str,))
 

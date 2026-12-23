@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from hikariwave.audio.source import URLAudioSource, YouTubeAudioSource
 from hikariwave.audio.source import youtube as youtube_module
-from hikariwave.utils.youtube import YouTubeSearchResult
+from hikariwave.utils.youtube import YouTube, YouTubeSearchResult
 
 import asyncio
 import pytest
@@ -96,3 +96,15 @@ def test_search_results_with_missing_details():
 
     assert [video.title for video in result.videos] == ["a", "b"]
     assert YouTubeSearchResult("query", {"entries": None}).videos == []
+
+def test_youtube_is_optional(monkeypatch):
+    monkeypatch.setattr(youtube_module, "YT", None)
+
+    async def run():
+        with pytest.raises(ImportError, match=r"hikari-wave\[youtube\]"):
+            YouTubeAudioSource("https://youtu.be/a")
+
+        with pytest.raises(ImportError, match=r"hikari-wave\[youtube\]"):
+            await YouTube.search("query")
+
+    asyncio.run(run())
