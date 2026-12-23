@@ -260,6 +260,10 @@ class VoiceClient:
         mute: bool,
         deaf: bool,
     ) -> VoiceConnection:
+        if guild_id in self._connecting:
+            error: str = "A connection to this guild is already being opened"
+            raise ClientError(error)
+
         task: asyncio.Task[VoiceConnection] = asyncio.create_task(
             self.__connect(guild_id, channel_id, mute, deaf), name="client-connect",
         )
