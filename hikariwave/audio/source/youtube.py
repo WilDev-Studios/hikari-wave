@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from hikariwave.audio.source.base import (
+    AudioInput,
     AudioSource,
     validate_content,
     validate_name,
@@ -225,6 +226,24 @@ class YouTubeAudioSource(AudioSource):
     def metadata(self) -> dict[str, Any]:
         """The metadata of the YouTube media provided, if discovered - Use `resolve_metadata` or `resolve_media` to attain if not discovered."""
         return self._metadata.copy()
+
+    async def resolve(self, *, refresh: bool = False) -> AudioInput:
+        """
+        Find where to read this video's audio from.
+        Called by the player.
+
+        Parameters
+        ----------
+        refresh : bool
+            If the media URL should be replaced with a new one.
+
+        Returns
+        -------
+        AudioInput
+            Where to read the audio from.
+        """
+
+        return AudioInput(await self.resolve_media(refresh), self._headers)
 
     async def resolve_media(self, force: bool = False) -> str:
         """

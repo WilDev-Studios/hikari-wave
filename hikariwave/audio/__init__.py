@@ -4,6 +4,7 @@ from hikariwave.audio.player import (
     QueuedAudio,
 )
 from hikariwave.audio.source import (
+    AudioInput,
     AudioSource,
     BufferAudioSource,
     FileAudioSource,
@@ -12,6 +13,7 @@ from hikariwave.audio.source import (
 )
 
 __all__ = (
+    "AudioInput",
     "AudioPlaybackState",
     "AudioPlayer",
     "AudioSource",

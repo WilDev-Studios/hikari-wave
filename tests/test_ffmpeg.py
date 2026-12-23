@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from fakes import CHANNEL_ID, GUILD_ID, make_client, until
 from hikariwave.audio.ffmpeg import FFmpegPool, FFmpegWorker
-from hikariwave.audio.source import FileAudioSource
+from hikariwave.audio.source import (
+    AudioInput,
+    AudioSource,
+    FileAudioSource,
+)
 
 import asyncio
 import pytest
 import shutil
+import subprocess
 import wave
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg isn't installed")
@@ -55,12 +60,16 @@ def test_pool_reuses_slots(server, monkeypatch):
 
 
 async def play_file(path):
+    return await play_source(FileAudioSource(str(path)))
+
+
+async def play_source(source):
     client = await make_client()
     client._ffmpeg = FFmpegPool(2, 4)
     connection = await client.connect(GUILD_ID, CHANNEL_ID)
     client._bot.events.clear()
 
-    await connection.player.play(FileAudioSource(str(path)))
+    await connection.player.play(source)
     await until(connection.player._player_task.done, timeout=20)
     await client.disconnect(guild_id=GUILD_ID)
 
@@ -105,3 +114,30 @@ def test_failed_audio_is_retried(server, tmp_path, monkeypatch):
 
     asyncio.run(play_file(path))
     assert len(attempts) == 3
+
+def make_audio(path, *options):
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=0.5", *options, str(path)], check=True,
+    )
+
+
+@needs_ffmpeg
+def test_custom_source(server, tmp_path):
+    good, broken = tmp_path / "good.wav", tmp_path / "broken.wav"
+    broken.write_bytes(b"not audio")
+    make_audio(good)
+
+    class CustomSource(AudioSource):
+        def __init__(self) -> None:
+            super().__init__(name="custom")
+
+        async def resolve(self, *, refresh=False):
+            return AudioInput(str(good if refresh else broken))
+
+    first, second = CustomSource(), CustomSource()
+    assert first == first
+    assert first != second
+    assert len({first, second}) == 2
+
+    assert asyncio.run(play_source(first)) == ["AudioBeginEvent", "AudioEndEvent"]
+    assert asyncio.run(play_source(AudioSource())) == ["AudioErrorEvent"]
