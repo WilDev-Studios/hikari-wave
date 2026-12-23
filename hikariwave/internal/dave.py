@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 __all__ = ()
 
-logger: logging.Logger = logging.getLogger("hikari-wave.dave")
+logger: logging.Logger = logging.getLogger("wave.dave")
 
 TransitionID: TypeAlias = int
 ProtocolVersion: TypeAlias = int

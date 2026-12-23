@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 __all__ = ()
 
-logger: logging.Logger = logging.getLogger("hikari-wave.gateway")
+logger: logging.Logger = logging.getLogger("wave.gateway")
 
 class GatewayPayload:
     """Base payload implementation."""

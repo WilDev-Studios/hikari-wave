@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 __all__ = ("VoiceConnection",)
 
-logger: logging.Logger = logging.getLogger("hikari-wave.connection")
+logger: logging.Logger = logging.getLogger("wave.connection")
 
 class ConnectionState(IntEnum):
     """The voice connection's state."""

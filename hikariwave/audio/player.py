@@ -39,7 +39,7 @@ __all__ = (
     "QueuedAudio",
 )
 
-logger: logging.Logger = logging.getLogger("hikari-wave.player")
+logger: logging.Logger = logging.getLogger("wave.player")
 
 @dataclass(frozen=True, slots=True)
 class QueuedAudio:

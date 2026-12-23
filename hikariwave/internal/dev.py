@@ -5,7 +5,7 @@ __all__ = ()
 
 DEV_MODE: bool = None
 
-logger: logging.Logger = logging.getLogger("hikari-wave.dev")
+logger: logging.Logger = logging.getLogger("wave.dev")
 
 def init_dev() -> None:
     """

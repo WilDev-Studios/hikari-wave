@@ -35,7 +35,7 @@ GuildID:   TypeAlias = hikari.Snowflake
 Muted:    TypeAlias = bool
 Deafened: TypeAlias = bool
 
-logger: logging.Logger = logging.getLogger("hikari-wave.client")
+logger: logging.Logger = logging.getLogger("wave.client")
 
 class VoiceClient:
     """Voice system implementation for `hikari`-based gateway applications."""

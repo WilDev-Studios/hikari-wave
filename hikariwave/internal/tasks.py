@@ -9,7 +9,7 @@ import logging
 
 __all__ = ()
 
-logger: logging.Logger = logging.getLogger("hikari-wave.tasks")
+logger: logging.Logger = logging.getLogger("wave.tasks")
 
 class TaskManager:
     __slots__ = ("_tasks",)

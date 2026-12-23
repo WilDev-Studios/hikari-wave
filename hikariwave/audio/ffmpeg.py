@@ -17,7 +17,7 @@ import os
 if TYPE_CHECKING:
     from hikariwave.connection import VoiceConnection
 
-logger: logging.Logger = logging.getLogger("hikari-wave.ffmpeg")
+logger: logging.Logger = logging.getLogger("wave.ffmpeg")
 
 __all__ = ()
 

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 __all__ = ()
 
-logger: logging.Logger = logging.getLogger("hikari-wave.websocket")
+logger: logging.Logger = logging.getLogger("wave.websocket")
 
 class WebsocketPacket:
     """Base websocket packet implementation."""

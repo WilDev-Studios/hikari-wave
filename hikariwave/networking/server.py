@@ -26,7 +26,7 @@ __all__ = ()
 
 SSRC: TypeAlias = int
 
-logger: logging.Logger = logging.getLogger("hikari-wave.server")
+logger: logging.Logger = logging.getLogger("wave.server")
 
 class Protocol(asyncio.DatagramProtocol):
     """Background UDP protocol for communication with Discord's voice servers."""
