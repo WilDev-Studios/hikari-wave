@@ -206,9 +206,6 @@ class AudioPlayer:
             if elapsed_seconds > last_second:
                 last_second = elapsed_seconds
 
-                dave = self._connection._gateway._dave
-                logger.warning("DAVE ready=%s, version=%s", dave.ready, dave._protocol_version)
-
                 self._connection._client._event_factory.emit(
                     AudioElapsedEvent,
                     audio=self._current,
