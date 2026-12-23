@@ -8,7 +8,8 @@ import hikari
 __all__ = (
     "BotEvent",
     "BotJoinEvent",
-    "BotLeaveEvent"
+    "BotLeaveEvent",
+    "BotMoveEvent",
 )
 
 @dataclass(frozen=True, init=False, slots=True)
@@ -30,3 +31,10 @@ class BotJoinEvent(BotEvent):
 @dataclass(frozen=True, init=False, slots=True)
 class BotLeaveEvent(BotEvent):
     """Dispatched when the bot leaves a voice channel."""
+
+@dataclass(frozen=True, init=False, slots=True)
+class BotMoveEvent(BotEvent):
+    """Dispatched when the bot is moved to another voice channel while staying connected."""
+
+    old_channel_id: hikari.Snowflake
+    """The ID of the channel the bot was moved from."""

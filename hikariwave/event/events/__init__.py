@@ -12,6 +12,7 @@ from hikariwave.event.events.bot import (
     BotEvent,
     BotJoinEvent,
     BotLeaveEvent,
+    BotMoveEvent,
 )
 from hikariwave.event.events.member import (
     MemberDeafEvent,
@@ -41,6 +42,7 @@ __all__ = (
     "BotEvent",
     "BotJoinEvent",
     "BotLeaveEvent",
+    "BotMoveEvent",
     "MemberDeafEvent",
     "MemberEvent",
     "MemberJoinEvent",
