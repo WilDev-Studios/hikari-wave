@@ -2,9 +2,10 @@ name: Build and Test
 
 on:
   push:
-    branches: [ "main", "staging" ]
+    branches: [ "**" ]
   pull_request:
-    branches: [ "main", "staging" ]
+    branches: [ "main" ]
+  workflow_call:
 
 jobs:
   build:
@@ -24,13 +25,6 @@ jobs:
         python-version: ${{ matrix.python-version }}
         cache: pip
         cache-dependency-path: pyproject.toml
-
-    - name: Cache Pip
-      uses: actions/cache@v3
-      with:
-        path: ~/.cache/pip
-        key: ${{ runner.os }}-pip-${{ matrix.python-version }}
-        restore-keys: ${{ runner.os }}-pip-
 
     - name: Install FFmpeg (Linux)
       if: runner.os == 'Linux'
