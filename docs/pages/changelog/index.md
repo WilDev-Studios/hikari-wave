@@ -25,6 +25,7 @@ For full details, click a specific version.
 - YouTube metadata is no longer automatically resolved upon source initialization.
 - Custom audio sources are now supported.
 - Failed results are now falsy.
+- Player `set_priority/volume()` methods no longer return `Result`.
 - Miscellaneous fixes and changes.
 
 [View pre-release changelog ->](0.8.0a1.md)

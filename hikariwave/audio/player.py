@@ -686,7 +686,7 @@ class AudioPlayer:
     def set_priority(
         self,
         priority: bool,
-    ) -> Result:
+    ) -> None:
         """
         Set the priority speaking status of the audio.
 
@@ -694,11 +694,6 @@ class AudioPlayer:
         ----------
         priority : bool
             The priority speaking status.
-
-        Returns
-        -------
-        Result
-            The operation's return result.
 
         Raises
         ------
@@ -712,12 +707,10 @@ class AudioPlayer:
 
         self._priority = priority
 
-        return Result.succeeded()
-
     def set_volume(
         self,
         volume: float | int | str | None = None,
-    ) -> Result:
+    ) -> None:
         """
         Set the volume of the player.
 
@@ -725,11 +718,6 @@ class AudioPlayer:
         ----------
         volume : float | int | str | None
             The volume of the player. `None` uses the bounded connection's volume.
-
-        Returns
-        -------
-        Result
-            The operation's return result.
 
         Raises
         ------
@@ -747,8 +735,6 @@ class AudioPlayer:
         else:
             error: str = "Provided volume must be `float`, `int`, `str`, or `None`"
             raise TypeError(error)
-
-        return Result.succeeded()
 
     async def shuffle(self) -> Result:
         """
