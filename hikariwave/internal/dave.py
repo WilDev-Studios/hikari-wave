@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING, TypeAlias
 import davey
 import logging
 import struct
+import time
 
 if TYPE_CHECKING:
+    from hikariwave.connection import VoiceConnection
     from hikariwave.networking.gateway import VoiceGateway
 
 __all__ = ()
@@ -38,6 +40,7 @@ class DAVEManager:
         "_last_transition_id",
         "_protocol_version",
         "_downgraded",
+        "_keyless_since", "_keyless_warned",
     )
 
     def __init__(
@@ -60,6 +63,9 @@ class DAVEManager:
         self._last_transition_id: int | None = None
         self._protocol_version: int = 0
         self._downgraded: bool = False
+
+        self._keyless_since: float | None = None
+        self._keyless_warned: bool = False
 
     @staticmethod
     def parse_frame(frame: bytes) -> tuple[int, Opcode, bytes]:
@@ -87,6 +93,22 @@ class DAVEManager:
             raise GatewayError(error)
 
         return *struct.unpack_from(">HB", frame, 0), frame[3:]
+
+    def __check_keyless(self) -> None:
+        now: float = time.monotonic()
+
+        if self._keyless_since is None:
+            self._keyless_since = now
+
+        connection: VoiceConnection = self._gateway._connection
+        if (
+            self._keyless_warned or now - self._keyless_since < 3.0 or
+            not connection._client._cache.get_channel_member_ids(connection._channel_id)
+        ):
+            return
+
+        self._keyless_warned = True
+        logger.warning("DAVE isn't ready; audio will be dropped instead of sent unencrypted")
 
     async def __prepare_group_transition(
         self,
@@ -205,7 +227,7 @@ class DAVEManager:
     def encrypt_opus(
         self,
         opus: bytes,
-    ) -> bytes:
+    ) -> bytes | None:
         """
         Encrypt an Opus audio packet with `DAVE` E2EE.
 
@@ -216,12 +238,19 @@ class DAVEManager:
 
         Returns
         -------
-        bytes
-            The encrypted Opus audio - Untouched if `DAVE` not ready.
+        bytes | None
+            The encrypted Opus audio - `None` if `DAVE` not ready.
         """
 
         if not self.can_encrypt:
-            return opus
+            if self._protocol_version == 0 or self._downgraded:
+                return opus
+
+            self.__check_keyless()
+            return None
+
+        self._keyless_since = None
+        self._keyless_warned = False
 
         try:
             return self._session.encrypt_opus(opus)
@@ -229,7 +258,7 @@ class DAVEManager:
             log_exception(e)
 
             logger.error(f"Failed to encrypt Opus packet: {e}")
-            return opus
+            return None
 
     def get_verification_code(
         self,
