@@ -127,6 +127,7 @@ class FFmpegWorker:
             args: list[str] = [
                 connection._client._config._ffmpeg._path,
                 "-loglevel", "warning",
+                "-nostdin",
             ]
 
             if headers:
