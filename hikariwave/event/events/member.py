@@ -55,7 +55,10 @@ class MemberMuteEvent(MemberEvent):
 
 @dataclass(frozen=True, init=False, slots=True)
 class MemberSpeechEvent(MemberEvent):
-    """Dispatched when a member in a voice channel finishes speaking and you wish to handle their voice packets."""
+    """
+    Dispatched when a member in a voice channel finishes speaking and you wish to handle their voice packets.
+    Speech longer than 5 minutes is split into multiple events.
+    """
 
     audio: list[bytes]
     """The Opus audio emitted from this member."""

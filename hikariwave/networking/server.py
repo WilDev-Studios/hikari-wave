@@ -15,7 +15,10 @@ from typing import TypeAlias, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from hikariwave.client import VoiceConnection
-    from hikariwave.impl.cache import VoiceChannelMetadata
+    from hikariwave.impl.cache import (
+        Cache,
+        VoiceChannelMetadata,
+    )
 
 import asyncio
 import hikari
@@ -27,6 +30,7 @@ SSRC: TypeAlias = int
 __all__ = ()
 
 
+MAX_SPEECH_FRAMES: int = 5 * 60 * 1000 // Audio.FRAME_LENGTH
 WARNING_INTERVAL: float = 10.0
 
 logger: logging.Logger = logging.getLogger("wave.server")
@@ -224,6 +228,24 @@ class VoiceServer:
 
         return external_ip, external_port
 
+    def _emit_speech(self, ssrc: SSRC) -> None:
+        audio: list[bytes] = self._buffers.pop(ssrc, [])
+        cache: Cache = self._connection._client._cache
+
+        channel: VoiceChannelMetadata | None = cache.get_channel_metadata(self._connection._channel_id)
+        member: hikari.Member | None = channel.members.get(cache.get_ssrc_member(ssrc)) if channel else None
+
+        if not audio or not member:
+            return
+
+        self._connection._client._event_factory.emit(
+            MemberSpeechEvent,
+            audio=audio,
+            channel_id=self._connection._channel_id,
+            guild_id=self._connection._guild_id,
+            member=member,
+        )
+
     def _rtp_packet(self, data: bytes) -> None:
         if len(data) < 12:
             return
@@ -248,10 +270,11 @@ class VoiceServer:
             if opus is None:
                 return
 
-            if ssrc in self._buffers:
-                self._buffers[ssrc].append(opus)
-            else:
-                self._buffers[ssrc] = [opus]
+            buffer: list[bytes] = self._buffers.setdefault(ssrc, [])
+            buffer.append(opus)
+
+            if len(buffer) >= MAX_SPEECH_FRAMES:
+                self._emit_speech(ssrc)
 
         now: float = asyncio.get_running_loop().time()
 
@@ -320,6 +343,7 @@ class VoiceServer:
 
                         channel.active.remove(user_id)
                     except Exception:
+                        self._buffers.pop(ssrc, None)
                         continue
 
                     self._connection._client._event_factory.emit(
@@ -328,14 +352,7 @@ class VoiceServer:
                         guild_id=guild,
                         member=member,
                     )
-                    if self._connection._config._record:
-                        self._connection._client._event_factory.emit(
-                            MemberSpeechEvent,
-                            audio=self._buffers.pop(ssrc, []),
-                            channel_id=channel_id,
-                            guild_id=guild,
-                            member=member,
-                        )
+                    self._emit_speech(ssrc)
 
                 for ssrc, stats in self._stats.items():
                     if stats is None:
@@ -400,6 +417,7 @@ class VoiceServer:
 
         self._last_audio.clear()
         self._stats.clear()
+        self._buffers.clear()
         self._warned.clear()
 
         if self._udp:
