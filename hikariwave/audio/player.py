@@ -443,8 +443,8 @@ class AudioPlayer:
 
     @property
     def history(self) -> Sequence[AudioSource]:
-        """A live view of all previously played audio."""
-        return self._history
+        """A read-only snapshot of all previously played audio."""
+        return tuple(self._history)
 
     @property
     def is_playing(self) -> bool:
@@ -576,8 +576,8 @@ class AudioPlayer:
 
     @property
     def queue(self) -> Sequence[QueuedAudio]:
-        """A live view of all audio to be played."""
-        return self._queue
+        """A read-only snapshot of all audio to be played."""
+        return tuple(self._queue)
 
     @property
     def remaining(self) -> float:
