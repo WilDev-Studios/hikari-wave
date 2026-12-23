@@ -525,8 +525,11 @@ class AudioPlayer:
             last_track: AudioSource = self._history.pop()
             self._queue.appendleft(QueuedAudio(last_track, AudioOrigin.HISTORY))
 
-            self._state = AudioPlaybackState.STOPPING
-            self._event_pause.set()
+            if self._state in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
+                self._state = AudioPlaybackState.STOPPING
+                self._event_pause.set()
+            else:
+                self.__ensure_loop()
 
         return Result.succeeded()
 
