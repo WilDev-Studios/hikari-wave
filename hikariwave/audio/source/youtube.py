@@ -119,6 +119,15 @@ class YouTubeAudioSource(AudioSource):
 
         self._media_task: asyncio.Task[None] | None = None
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, YouTubeAudioSource):
+            return False
+
+        return self._url == other._url
+
+    def __hash__(self) -> int:
+        return hash((type(self), self._url))
+
     async def _extract_media(self) -> None:
         def extract() -> dict[str, Any]:
             with YT({
