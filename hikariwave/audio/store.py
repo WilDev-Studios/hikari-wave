@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from collections import deque
-from hikariwave.config import BufferMode
+from hikariwave.config import (
+    BufferConfig,
+    BufferMode,
+)
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.dev import log_exception
 from typing import TYPE_CHECKING
@@ -36,7 +39,7 @@ class FrameStore:
 
     __slots__ = (
         "_connection", "_live_buffer", "_generation", "_frames_per_second", "_memory_limit",
-        "_frame_limit", "_space",
+        "_frame_limit", "_space", "_is_disk",
         "_active_chunk", "_chunk_frame_limit", "_write_queue", "_disk_queue", "_backlog_frames",
         "_file_index", "_low_mark", "_high_mark", "_refilling", "_writing", "_clearing",
         "_clear_lock", "_eos_written", "_event", "_read_task", "_write_task",
@@ -56,26 +59,17 @@ class FrameStore:
 
         self._live_buffer: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._generation: int = 0
-
         self._frames_per_second: int = 1000 // Audio.FRAME_LENGTH
-        self._memory_limit: int = (
-            self._connection._config.buffer.duration * self._frames_per_second
-            if self._is_disk and self._connection._config.buffer.duration else 0
-        )
 
-        self._frame_limit: int = max(MAX_BUFFERED_SECONDS * self._frames_per_second, self._memory_limit * 2)
+        self._configure()
+
         self._space: asyncio.Event = asyncio.Event()
-
         self._active_chunk: list[bytes] = []
-        self._chunk_frame_limit: int = self._memory_limit
 
         self._write_queue: deque[tuple[int, bytes, int]] = deque()
         self._disk_queue: deque[tuple[int, int]] = deque()
         self._backlog_frames: int = 0
         self._file_index: int = 0
-
-        self._low_mark: int = self._memory_limit // 4
-        self._high_mark: int = self._memory_limit
 
         self._refilling: bool = False
         self._writing: bool = False
@@ -98,6 +92,16 @@ class FrameStore:
     def _chunk_path(self, file_index: int) -> str:
         return f"{self._cache_dir}/{file_index}.wcf"
 
+    def _configure(self) -> None:
+        buffer: BufferConfig = self._connection._config.buffer
+        self._is_disk: bool = buffer.mode == BufferMode.DISK
+
+        self._memory_limit: int = buffer.duration * self._frames_per_second if self._is_disk else 0
+        self._frame_limit: int = max(MAX_BUFFERED_SECONDS * self._frames_per_second, self._memory_limit * 2)
+        self._chunk_frame_limit: int = self._memory_limit
+        self._low_mark: int = self._memory_limit // 4
+        self._high_mark: int = self._memory_limit
+
     def _delete_cache(self) -> None:
         try:
             filenames: list[str] = os.listdir(self._cache_dir)
@@ -113,10 +117,6 @@ class FrameStore:
                 os.remove(os.path.join(self._cache_dir, filename))
             except OSError as e:
                 log_exception(e)
-
-    @property
-    def _is_disk(self) -> bool:
-        return self._connection._config.buffer.mode == BufferMode.DISK
 
     def _queue_active_chunk(self) -> None:
         data: bytes = b''.join(
@@ -225,6 +225,9 @@ class FrameStore:
             self._generation += 1
             self._clearing = True
 
+            was_disk: bool = self._is_disk
+            self._configure()
+
             self._live_buffer = asyncio.Queue()
             self._active_chunk = []
             self._write_queue.clear()
@@ -249,7 +252,7 @@ class FrameStore:
                     if stuck:
                         await asyncio.gather(*stuck, return_exceptions=True)
             finally:
-                if self._is_disk:
+                if was_disk:
                     self._delete_cache()
 
                 self._clearing = False
