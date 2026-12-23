@@ -87,8 +87,12 @@ class VoiceClient:
         init_dev()
 
         async def bot_started(_) -> None:
-            self._accepting = True
             self._bot_id = self._bot.get_me().id
+
+            if os.path.exists(f"wavecache/{self._bot_id}"):
+                shutil.rmtree(f"wavecache/{self._bot_id}")
+
+            self._accepting = True
             self._bot.unsubscribe(hikari.StartedEvent, bot_started)
 
         async def bot_stopping(_: hikari.StoppingEvent) -> None:
@@ -137,9 +141,6 @@ class VoiceClient:
         self._event_factory: EventFactory = EventFactory(self._bot)
         self._ffmpeg: FFmpegPool = FFmpegPool(self._config._ffmpeg._max_core, self._config._ffmpeg._max_total)
         self._tasks: TaskManager = TaskManager()
-
-        if os.path.exists("wavecache"):
-            shutil.rmtree("wavecache")
 
     async def __connect(
         self,

@@ -93,7 +93,7 @@ class FrameStore:
 
     @property
     def _cache_dir(self) -> str:
-        return f"wavecache/{self._connection._guild_id}"
+        return f"wavecache/{self._connection._client._bot_id}/{self._connection._guild_id}"
 
     def _chunk_path(self, file_index: int) -> str:
         return f"{self._cache_dir}/{file_index}.wcf"

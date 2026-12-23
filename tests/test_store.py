@@ -29,7 +29,7 @@ def make_store(mode: BufferMode) -> FrameStore:
     return FrameStore(SimpleNamespace(
         _config=SimpleNamespace(buffer=SimpleNamespace(mode=mode, duration=1)),
         _guild_id=123,
-        _client=SimpleNamespace(_tasks=tasks),
+        _client=SimpleNamespace(_tasks=tasks, _bot_id=1),
     ))
 
 
