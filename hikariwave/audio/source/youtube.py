@@ -94,7 +94,8 @@ class YouTubeAudioSource(AudioSource):
         This source depends on YouTube's undocumented internal APIs via `yt-dlp`. As a result, it is best-effort and may break without notice if YouTube changes its internal behavior.
         Functionality may require updating the pinned `yt-dlp` version to restore compatibility.
 
-        Basic video metadata is extracted on construction of this source. Using `resolve_metadata` will ensure this metadata is retrieved before using the `metadata` property.
+        Creating this source doesn't contact YouTube. Video metadata, like the title and duration, is retrieved when the source is played, or earlier by using `resolve_metadata`.
+        Using `resolve_metadata` will ensure this metadata is retrieved before using the `metadata` property.
         Enhanced video metadata, like media URLs, is extracted on request internally by the player (to ensure non-expired timestamps and nonces). Using `resolve_media` does this as well.
 
         Raises
@@ -131,9 +132,7 @@ class YouTubeAudioSource(AudioSource):
         self._headers: dict[str, str] = {}
         self._metadata: dict[str] = {}
 
-        loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
-        self._metadata_task: asyncio.Task[None] | None = loop.create_task(self._extract_metadata())
-
+        self._metadata_task: asyncio.Task[None] | None = None
         self._media_task: asyncio.Task[None] | None = None
 
     def __eq__(self, other: object) -> bool:
@@ -166,6 +165,9 @@ class YouTubeAudioSource(AudioSource):
         self._content = info["url"]
         self._headers = info.get("http_headers", {})
 
+        if not self._metadata:
+            self._set_metadata(info)
+
         if self._connection:
             self._connection._client._event_factory.emit(
                 AudioMediaEvent,
@@ -193,6 +195,10 @@ class YouTubeAudioSource(AudioSource):
         async with slots:
             info: dict[str, Any] = await asyncio.to_thread(extract)
 
+        if not self._metadata:
+            self._set_metadata(info)
+
+    def _set_metadata(self, info: dict[str, Any]) -> None:
         self._metadata = info
         self._duration = info.get("duration")
 

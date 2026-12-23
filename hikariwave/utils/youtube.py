@@ -285,7 +285,12 @@ class _YouTubeInternal:
             if (entry.get("age_limit") or 0) >= 18:
                 continue
 
-            source: YouTubeAudioSource = YouTubeAudioSource(url, connection=connection)
+            source: YouTubeAudioSource = YouTubeAudioSource(
+                url,
+                connection=connection,
+                name=entry.get("title") or None,
+            )
+            source._duration = entry.get("duration")
             sources.append(source)
 
         if shuffle:
