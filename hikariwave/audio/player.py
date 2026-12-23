@@ -465,8 +465,8 @@ class AudioPlayer:
             self._state = AudioPlaybackState.PAUSED
             self._event_pause.clear()
 
-        await self.__send_silence()
-        await self._connection._gateway.set_speaking(False)
+            await self.__send_silence()
+            await self._connection._gateway.set_speaking(False)
 
         return Result.succeeded()
 
@@ -634,6 +634,8 @@ class AudioPlayer:
         async with self._lock:
             if self._state != AudioPlaybackState.PAUSED:
                 return Result.failed(ResultReason.INVALID)
+
+            await self._connection._gateway.set_speaking(True, self._priority)
 
             self._state = AudioPlaybackState.PLAYING
             self._event_pause.set()
