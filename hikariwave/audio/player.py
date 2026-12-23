@@ -731,16 +731,22 @@ class AudioPlayer:
         async with self._lock:
             self._queue.clear()
 
-            if self._state in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
-                self._state = AudioPlaybackState.STOPPING
-                self._event_pause.set()
+            tasks: list[asyncio.Task[None]] = list(self._encoders)
+            if self._player_task:
+                tasks.append(self._player_task)
 
-            if self._player_task and not self._player_task.done():
-                self._player_task.cancel()
+            for task in tasks:
+                task.cancel()
 
-        if self._player_task:
-            await self._player_task
+            await asyncio.gather(*tasks, return_exceptions=True)
+
             self._player_task = None
+            self._current = None
+            self._frames = 0
+            self._event_pause.set()
+            self._state = AudioPlaybackState.IDLE
+
+            await self._store.clear()
 
         return Result.succeeded()
 

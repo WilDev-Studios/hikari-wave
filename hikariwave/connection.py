@@ -9,6 +9,7 @@ from hikariwave.internal.constants import (
     Opcode,
 )
 from hikariwave.internal.encrypt import Encrypt
+from hikariwave.internal.error import GatewayError
 from hikariwave.internal.helpers import verify_type
 from hikariwave.internal.signal import (
     DisconnectSignal,
@@ -230,17 +231,24 @@ class VoiceConnection:
             self._report_task = self._client._tasks.create(self.__loop_reports(), name="connection-reports")
 
             try:
-                await self._gateway.connect(f"{self._endpoint}/?v={Constants.GATEWAY_VERSION}")
-                await self._ready.wait()
+                async with asyncio.timeout(15.0):
+                    await self._gateway.connect(f"{self._endpoint}/?v={Constants.GATEWAY_VERSION}")
+                    await self._ready.wait()
+            except TimeoutError as e:
+                error: str = "Voice gateway connection timed out"
+                raise GatewayError(error) from e
 
-                self._state = ConnectionState.CONNECTED
-            except Exception:
-                self._state = ConnectionState.DISCONNECTED
-                logging.exception("Exception occurred while connecting to gateway")
-                raise
+            self._state = ConnectionState.CONNECTED
 
     async def _disconnect(self) -> None:
+        await self._player.stop()
+
         async with self._lock:
+            if self._report_task:
+                self._report_task.cancel()
+                await asyncio.gather(self._report_task, return_exceptions=True)
+                self._report_task = None
+
             if self._state not in (ConnectionState.CONNECTED, ConnectionState.CONNECTING):
                 return
 
@@ -251,10 +259,6 @@ class VoiceConnection:
 
             if self._gateway:
                 await self._gateway.disconnect()
-
-            if self._report_task:
-                self._report_task.cancel()
-                await self._report_task
 
             self._state = ConnectionState.DISCONNECTED
 
