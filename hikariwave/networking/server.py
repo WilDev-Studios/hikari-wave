@@ -232,21 +232,21 @@ class VoiceServer:
         return external_ip, external_port
 
     def _emit_speech(self, ssrc: SSRC) -> None:
-        audio: list[bytes] = self._buffers.pop(ssrc, [])
+        opus: list[bytes] = self._buffers.pop(ssrc, [])
         cache: Cache = self._connection._client._cache
 
         channel: VoiceChannelMetadata | None = cache.get_channel_metadata(self._connection._channel_id)
         member: hikari.Member | None = channel.members.get(cache.get_ssrc_member(ssrc)) if channel else None
 
-        if not audio or not member:
+        if not opus or not member:
             return
 
         self._connection._client._event_factory.emit(
             MemberSpeechEvent,
-            audio=audio,
             channel_id=self._connection._channel_id,
             guild_id=self._connection._guild_id,
             member=member,
+            opus=opus,
         )
 
     async def _keep_alive(self) -> None:

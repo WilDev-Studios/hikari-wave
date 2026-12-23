@@ -60,8 +60,8 @@ class MemberSpeechEvent(MemberEvent):
     Speech longer than 5 minutes is split into multiple events.
     """
 
-    audio: list[bytes]
-    """The Opus audio emitted from this member."""
+    opus: list[bytes]
+    """The Opus packets emitted from this member, each containing 20 milliseconds of audio."""
 
 @dataclass(frozen=True, init=False, slots=True)
 class MemberStartSpeakingEvent(MemberEvent):

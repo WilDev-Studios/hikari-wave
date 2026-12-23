@@ -51,7 +51,7 @@ def test_speech_is_recorded(server):
 
         await until(lambda: "MemberSpeechEvent" in bot.names())
         assert bot.names() == ["MemberStartSpeakingEvent", "MemberStopSpeakingEvent", "MemberSpeechEvent"]
-        assert bot.events[-1].audio == [b"frame1", b"frame2", b"frame3"]
+        assert bot.events[-1].opus == [b"frame1", b"frame2", b"frame3"]
         assert all(event.channel_id == CHANNEL_ID and event.member.id == MEMBER_ID for event in bot.events)
 
     with_receiver(test)
@@ -63,7 +63,7 @@ def test_undecryptable_packets_are_skipped(server):
         voice._rtp_packet(make_packet(2)[:-6] + b"broken")
         voice._rtp_packet(make_packet(3))
         await until(lambda: "MemberSpeechEvent" in bot.names())
-        assert bot.events[-1].audio == [b"opus", b"opus"]
+        assert bot.events[-1].opus == [b"opus", b"opus"]
 
     with_receiver(test)
 
@@ -76,7 +76,7 @@ def test_long_speech_is_split(server, monkeypatch):
             voice._rtp_packet(make_packet(sequence))
 
         await until(lambda: len(events_named(bot, "MemberSpeechEvent")) == 3)
-        assert [len(event.audio) for event in events_named(bot, "MemberSpeechEvent")] == [10, 10, 5]
+        assert [len(event.opus) for event in events_named(bot, "MemberSpeechEvent")] == [10, 10, 5]
 
     with_receiver(test)
 
