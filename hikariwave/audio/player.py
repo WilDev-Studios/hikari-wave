@@ -177,20 +177,7 @@ class AudioPlayer:
             if start_time is None:
                 start_time = time.perf_counter() - (self._frames * frame_duration)
 
-            header: bytes = self.__generate_rtp()
-            opus = self._connection._gateway._dave.encrypt_opus(opus)
-
-            encrypted: bytes = self._connection._encryption_mode(
-                self._connection._secret,
-                self._nonce,
-                header,
-                opus,
-            )
-            await self._connection._server.send(encrypted)
-
-            self._nonce = (self._nonce + 1) % Audio.BIT_32U
-            self._sequence = (self._sequence + 1) % Audio.BIT_16U
-            self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) % Audio.BIT_32U
+            await self.__send_opus(opus)
             self._frames += 1
 
             now: float    = time.perf_counter()
@@ -265,9 +252,24 @@ class AudioPlayer:
         except asyncio.CancelledError:
             return
 
+    async def __send_opus(self, opus: bytes) -> None:
+        packet: bytes = self._connection._encryption_mode(
+            self._connection._secret,
+            self._nonce,
+            self.__generate_rtp(),
+            self._connection._gateway._dave.encrypt_opus(opus),
+        )
+
+        self._nonce = (self._nonce + 1) % Audio.BIT_32U
+        self._sequence = (self._sequence + 1) % Audio.BIT_16U
+        self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) % Audio.BIT_32U
+
+        await self._connection._server.send(packet)
+
     async def __send_silence(self) -> None:
         for _ in range(5):
-            await self._connection._server.send(b"\xF8\xFF\xFE")
+            await self.__send_opus(b"\xF8\xFF\xFE")
+            await asyncio.sleep(Audio.FRAME_LENGTH / 1000)
 
     async def add_queue(
         self,
