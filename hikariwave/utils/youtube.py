@@ -283,6 +283,10 @@ class _YouTubeInternal:
         if shuffle:
             random.shuffle(sources)
 
+        max_queue: int | None = player.connection._config.max_queue
+        if max_queue is not None:
+            sources = sources[:max(0, max_queue - len(player.queue))]
+
         await player.add_queue_bulk(sources, autoplay=autoplay)
         return sources
 

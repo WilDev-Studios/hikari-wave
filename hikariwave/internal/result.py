@@ -25,6 +25,8 @@ class ResultReason(IntEnum):
     """The player is not currently playing."""
     PLAYING       = 6
     """The player is currently playing."""
+    FULL_QUEUE    = 7
+    """The audio queue has no more space."""
 
 @dataclass(frozen=True, slots=True)
 class Result:

@@ -28,6 +28,7 @@ import logging
 import random
 import secrets
 import struct
+import sys
 import time
 
 if TYPE_CHECKING:
@@ -113,6 +114,13 @@ class AudioPlayer:
         self._event_pause.set()
 
         self._lock: asyncio.Lock = asyncio.Lock()
+
+    def __add_history(self, source: AudioSource) -> None:
+        self._history.append(source)
+
+        limit: int | None = self._connection._config.max_history
+        while limit is not None and len(self._history) > limit:
+            self._history.popleft()
 
     def __ensure_loop(self) -> None:
         if self._player_task is not None and not self._player_task.done():
@@ -234,7 +242,7 @@ class AudioPlayer:
                     continue
 
                 finished: AudioSource = self._current
-                self._history.append(finished)
+                self.__add_history(finished)
                 self._current = None
 
                 await self.__send_silence()
@@ -251,6 +259,10 @@ class AudioPlayer:
                     self._state = AudioPlaybackState.BUFFERING
         except asyncio.CancelledError:
             return
+
+    def __queue_space(self) -> int:
+        limit: int | None = self._connection._config.max_queue
+        return sys.maxsize if limit is None else max(0, limit - len(self._queue))
 
     async def __send_opus(self, opus: bytes) -> None:
         encrypted: bytes | None = self._connection._gateway._dave.encrypt_opus(opus)
@@ -313,6 +325,9 @@ class AudioPlayer:
             raise TypeError(error)
 
         async with self._lock:
+            if self.__queue_space() < 1:
+                return Result.failed(ResultReason.FULL_QUEUE)
+
             self._queue.append(QueuedAudio(source, AudioOrigin.QUEUE))
 
             if autoplay:
@@ -328,6 +343,7 @@ class AudioPlayer:
     ) -> Result:
         """
         Bulk add sources to the queue.
+        If they don't all fit, as many as possible are added and the result is `FULL_QUEUE`.
 
         Parameters
         ----------
@@ -365,10 +381,14 @@ class AudioPlayer:
             raise TypeError(error)
 
         async with self._lock:
-            self._queue.extend(new_sources)
+            space: int = self.__queue_space()
+            self._queue.extend(new_sources[:space])
 
             if autoplay:
                 self.__ensure_loop()
+
+            if len(new_sources) > space:
+                return Result.failed(ResultReason.FULL_QUEUE)
 
         return Result.succeeded()
 
