@@ -22,9 +22,12 @@ import hikari
 import logging
 import struct
 
+SSRC: TypeAlias = int
+
 __all__ = ()
 
-SSRC: TypeAlias = int
+
+WARNING_INTERVAL: float = 10.0
 
 logger: logging.Logger = logging.getLogger("wave.server")
 
@@ -141,7 +144,12 @@ class VoiceServer:
     """The background server responsible for communicating with Discord's voice servers."""
 
     __slots__ = (
-        "_connection", "_ip", "_port", "_ssrc", "_udp", "_last_audio", "_watch_task", "_stats", "_buffers",
+        "_connection",
+        "_ip", "_port", "_ssrc", "_udp",
+        "_last_audio", "_watch_task",
+        "_stats",
+        "_warned",
+        "_buffers",
     )
 
     def __init__(
@@ -168,6 +176,7 @@ class VoiceServer:
         self._watch_task: asyncio.Task = None
 
         self._stats: dict[SSRC, RTPStats] = {}
+        self._warned: dict[tuple[SSRC, VoiceWarningType], float] = {}
 
         self._buffers: dict[SSRC, list[bytes]] = {}
 
@@ -266,6 +275,20 @@ class VoiceServer:
 
         channel.active.add(user_id)
 
+    def _warn(self, ssrc: SSRC, type_: VoiceWarningType, details: float, now: float) -> None:
+        last: float | None = self._warned.get((ssrc, type_))
+        if last is not None and now - last < WARNING_INTERVAL:
+            return
+
+        self._warned[(ssrc, type_)] = now
+        self._connection._client._event_factory.emit(
+            VoiceWarningEvent,
+            channel_id=self._connection._channel_id,
+            details=details,
+            guild_id=self._connection._guild_id,
+            type=type_,
+        )
+
     async def _watch_silence(self) -> None:
         loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
 
@@ -315,44 +338,11 @@ class VoiceServer:
                     total: int = stats._received + stats._lost
                     loss_rate: float = (stats._lost / total) if total else 0.0
 
-                    user_id: hikari.Snowflake = None
-                    channel_id: hikari.Snowflake = None
-                    channel: VoiceChannelMetadata = None
-                    guild_id: hikari.Snowflake = None
-
                     if jitter > Audio.MAX_JITTER:
-                        try:
-                            user_id = self._connection._client._cache.get_ssrc_member(ssrc)
-                            channel_id = self._connection._client._cache.get_member_channel(user_id)
-                            channel = self._connection._client._cache.get_channel_metadata(channel_id)
-                            guild_id = channel.guild_id
-
-                            self._connection._client._event_factory.emit(
-                                VoiceWarningEvent,
-                                channel_id=channel_id,
-                                details=jitter,
-                                guild_id=guild_id,
-                                type=VoiceWarningType.JITTER,
-                            )
-                        except Exception:
-                            pass
+                        self._warn(ssrc, VoiceWarningType.JITTER, jitter, now)
 
                     if loss_rate > Audio.MAX_PACKET_LOSS:
-                        try:
-                            user_id = self._connection._client._cache.get_ssrc_member(ssrc)
-                            channel_id = self._connection._client._cache.get_member_channel(user_id)
-                            channel = self._connection._client._cache.get_channel_metadata(channel_id)
-                            guild_id = channel.guild_id
-
-                            self._connection._client._event_factory.emit(
-                                VoiceWarningEvent,
-                                channel_id=channel_id,
-                                details=loss_rate,
-                                guild_id=guild_id,
-                                type=VoiceWarningType.PACKET_LOSS,
-                            )
-                        except Exception:
-                            pass
+                        self._warn(ssrc, VoiceWarningType.PACKET_LOSS, loss_rate, now)
 
                 await asyncio.sleep(0.05)
         except asyncio.CancelledError as e:
@@ -403,6 +393,7 @@ class VoiceServer:
 
         self._last_audio.clear()
         self._stats.clear()
+        self._warned.clear()
 
         if self._udp:
             self._udp.close()
