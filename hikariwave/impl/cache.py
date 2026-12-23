@@ -83,8 +83,8 @@ class Cache:
         if new_channel_id in self._channels:
             metadata: VoiceChannelMetadata = self._channels[new_channel_id]
             metadata.members[member.id] = member
-            self._members[member.id] = new_channel_id
 
+        self._members[member.id] = new_channel_id
         self._client._event_factory.emit(
             MemberJoinEvent,
             channel_id=new_channel_id,
@@ -98,11 +98,11 @@ class Cache:
         old_channel_id: hikari.Snowflake,
     ) -> None:
         self._states.pop(member.id, None)
+        self._members.pop(member.id, None)
 
         if old_channel_id in self._channels:
             metadata: VoiceChannelMetadata = self._channels[old_channel_id]
-            del metadata.members[member.id]
-            del self._members[member.id]
+            metadata.members.pop(member.id, None)
 
             ssrc: int | None = self._ssrcs.pop(member.id, None)
             if ssrc:
@@ -121,10 +121,11 @@ class Cache:
         old_channel_id: hikari.Snowflake,
         new_channel_id: hikari.Snowflake,
     ) -> None:
+        self._members[member.id] = new_channel_id
+
         if old_channel_id in self._channels:
             metadata: VoiceChannelMetadata = self._channels[old_channel_id]
-            del metadata.members[member.id]
-            del self._members[member.id]
+            metadata.members.pop(member.id, None)
 
             ssrc: int | None = self._ssrcs.pop(member.id, None)
             if ssrc:
@@ -133,7 +134,6 @@ class Cache:
         if new_channel_id in self._channels:
             metadata: VoiceChannelMetadata = self._channels[new_channel_id]
             metadata.members[member.id] = member
-            self._members[member.id] = new_channel_id
 
             ssrc: int | None = self._ssrcs.pop(member.id, None)
             if ssrc:
@@ -151,12 +151,19 @@ class Cache:
         self,
         member: hikari.Member,
         state: hikari.VoiceState,
+        old_state: hikari.VoiceState | None,
         new_channel_id: hikari.Snowflake,
     ) -> None:
         member.is_deaf = state.is_guild_deafened or state.is_self_deafened
         member.is_mute = state.is_guild_muted or state.is_self_muted
 
-        old_mute, old_deaf = self._states[member.id]
+        if old_state:
+            old_mute: bool = old_state.is_guild_muted or old_state.is_self_muted
+            old_deaf: bool = old_state.is_guild_deafened or old_state.is_self_deafened
+        else:
+            old_mute, old_deaf = self._states.get(member.id, (member.is_mute, member.is_deaf))
+
+        self._members[member.id] = new_channel_id
 
         if new_channel_id in self._channels:
             metadata: VoiceChannelMetadata = self._channels[new_channel_id]
@@ -189,7 +196,8 @@ class Cache:
         if state.user_id == self._client._bot.get_me().id or not member:
             return
 
-        old_channel_id: hikari.Snowflake | None = self._members.get(member.id)
+        old_state: hikari.VoiceState | None = event.old_state
+        old_channel_id: hikari.Snowflake | None = old_state.channel_id if old_state else self._members.get(member.id)
         new_channel_id: hikari.Snowflake | None = state.channel_id
 
         if not old_channel_id and new_channel_id:
@@ -199,7 +207,7 @@ class Cache:
         elif old_channel_id and not new_channel_id:
             await self.__member_leave(member, old_channel_id)
         elif old_channel_id and new_channel_id and old_channel_id == new_channel_id:
-            await self.__member_update(member, state, new_channel_id)
+            await self.__member_update(member, state, old_state, new_channel_id)
 
     def check_ssrc_connected(self, ssrc: int) -> bool:
         """
@@ -258,7 +266,7 @@ class Cache:
             The ID of the member to remove.
         """
 
-        del self._members[member_id]
+        self._members.pop(member_id, None)
 
     def delete_ssrc(self, member_id: hikari.Snowflake) -> None:
         """
