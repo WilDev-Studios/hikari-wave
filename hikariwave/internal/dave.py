@@ -138,7 +138,7 @@ class DAVEManager:
                 )
 
             await self.__send_key_package()
-        else:
+        elif self._session:
             self._session.reset()
             self._session.set_passthrough_mode(True, 10)
 
@@ -403,7 +403,7 @@ class DAVEManager:
         self._pending_transitions[transition_id] = protocol_version
 
         if self._session:
-            if transition_id == 0:
+            if protocol_version == 0:
                 self._session.set_passthrough_mode(True, 24)
 
             self._session.prepare_transition(transition_id, protocol_version)
