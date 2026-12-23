@@ -10,15 +10,9 @@ from types import SimpleNamespace
 import asyncio
 import pytest
 import random
+import shutil
 
 TIMEOUT = 5
-
-
-@pytest.fixture(autouse=True)
-def _temporary_directory(tmp_path, monkeypatch):
-    """Keep `wavecache/` out of the repository."""
-
-    monkeypatch.chdir(tmp_path)
 
 
 def make_store(mode: BufferMode) -> FrameStore:
@@ -255,5 +249,48 @@ def test_random_timing(seed):
 
         _, numbers = await asyncio.gather(producer(), consumer())
         assert numbers == list(range(1500))
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("mode", [BufferMode.MEMORY, BufferMode.DISK])
+def test_storing_waits_once_enough_is_buffered(mode, monkeypatch):
+    """Long audio was encoded in full, however much memory or disk it needed."""
+
+    monkeypatch.setattr(store_module, "MAX_BUFFERED_SECONDS", 4)
+
+    async def run():
+        store = make_store(mode)
+        producer = asyncio.create_task(produce(store, 0, 1000))
+        await asyncio.sleep(0.05)
+        assert store._live_buffer.qsize() + store._backlog_frames == 200
+
+        assert await consume(store) == list(range(1000))
+        await producer
+
+        producer = asyncio.create_task(store_until_stale(store))
+        await asyncio.sleep(0.05)
+        await store.clear()
+        assert await asyncio.wait_for(producer, TIMEOUT) is False
+
+    async def store_until_stale(store) -> bool:
+        generation = store._generation
+
+        while await store.store_frame(b"frame", generation):
+            pass
+
+        return False
+
+    asyncio.run(run())
+
+
+def test_deleted_cache_is_recreated(tmp_path):
+    """Every chunk written after the folder was deleted was lost."""
+
+    async def run():
+        store = make_store(BufferMode.DISK)
+        shutil.rmtree(tmp_path / "wavecache")
+        await produce(store, 0, 500)
+        assert await consume(store) == list(range(500))
 
     asyncio.run(run())
