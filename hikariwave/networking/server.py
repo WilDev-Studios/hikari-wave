@@ -30,6 +30,7 @@ SSRC: TypeAlias = int
 __all__ = ()
 
 
+KEEP_ALIVE_INTERVAL: float = 5.0
 MAX_SPEECH_FRAMES: int = 5 * 60 * 1000 // Audio.FRAME_LENGTH
 WARNING_INTERVAL: float = 10.0
 
@@ -151,6 +152,7 @@ class VoiceServer:
         "_connection",
         "_ip", "_port", "_ssrc", "_udp",
         "_last_audio", "_watch_task",
+        "_keep_alive_task",
         "_stats",
         "_warned",
         "_buffers",
@@ -178,6 +180,7 @@ class VoiceServer:
 
         self._last_audio: dict[SSRC, float] = {}
         self._watch_task: asyncio.Task = None
+        self._keep_alive_task: asyncio.Task[None] | None = None
 
         self._stats: dict[SSRC, RTPStats] = {}
         self._warned: dict[tuple[SSRC, VoiceWarningType], float] = {}
@@ -245,6 +248,15 @@ class VoiceServer:
             guild_id=self._connection._guild_id,
             member=member,
         )
+
+    async def _keep_alive(self) -> None:
+        counter: int = 0
+
+        while True:
+            await self.send(struct.pack("<II", counter, 0))
+            counter = (counter + 1) & Audio.BIT_32U
+
+            await asyncio.sleep(KEEP_ALIVE_INTERVAL)
 
     def _rtp_packet(self, data: bytes) -> None:
         if len(data) < 12:
@@ -401,6 +413,7 @@ class VoiceServer:
         local_address: tuple[str, int] = await self._discover_ip()
 
         self._watch_task = self._connection._client._tasks.create(self._watch_silence(), name="server-watcher")
+        self._keep_alive_task = self._connection._client._tasks.create(self._keep_alive(), name="server-keep-alive")
 
         return local_address
 
@@ -414,6 +427,10 @@ class VoiceServer:
         if self._watch_task:
             self._watch_task.cancel()
             self._watch_task = None
+
+        if self._keep_alive_task:
+            self._keep_alive_task.cancel()
+            self._keep_alive_task = None
 
         self._last_audio.clear()
         self._stats.clear()
