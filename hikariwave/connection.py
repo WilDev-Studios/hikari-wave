@@ -345,11 +345,7 @@ class VoiceConnection:
     @property
     def latency(self) -> float | None:
         """The heartbeat latency of the voice gateway connection, if connected."""
-
-        if not self._gateway._heartbeat_ack:
-            return None
-
-        return self._gateway._heartbeat_ack - self._gateway._heartbeat_sent
+        return self._gateway._latency
 
     @property
     def player(self) -> AudioPlayer:

@@ -91,6 +91,7 @@ class VoiceGateway:
         "_websocket", "_dave",
         "_task_heartbeat", "_task_listen", "_callbacks",
         "_heartbeat_sent", "_heartbeat_ack",
+        "_latency",
     )
 
     def __init__(self, connection: VoiceConnection) -> None:
@@ -118,6 +119,7 @@ class VoiceGateway:
 
         self._heartbeat_sent: float = 0.0
         self._heartbeat_ack: float = 0.0
+        self._latency: float | None = None
 
     async def __callback(self, opcode: Opcode, payload: GatewayPayload) -> None:
         if opcode not in self._callbacks:
@@ -134,6 +136,7 @@ class VoiceGateway:
                     logger.warning("Voice gateway heartbeat ACK timed out")
                     raise ReconnectSignal()
 
+                self._heartbeat_sent = now
                 await self._websocket.send_json({
                     "op": Opcode.HEARTBEAT,
                     'd': {
@@ -141,7 +144,6 @@ class VoiceGateway:
                         "seq_ack": self._sequence,
                     },
                 })
-                self._heartbeat_sent = now
 
                 await asyncio.sleep(interval)
             except asyncio.CancelledError as e:
@@ -186,6 +188,7 @@ class VoiceGateway:
                             self._connection._client._cache.set_member_ssrc(user_id, ssrc)
                         case Opcode.HEARTBEAT_ACK:
                             self._heartbeat_ack = time.time()
+                            self._latency = self._heartbeat_ack - self._heartbeat_sent
                         case Opcode.RESUMED:
                             self._state = GatewayState.CONNECTED
 
@@ -357,6 +360,7 @@ class VoiceGateway:
 
         self._heartbeat_sent = 0.0
         self._heartbeat_ack = 0.0
+        self._latency = None
 
         self._state = GatewayState.DISCONNECTED
 
