@@ -7,6 +7,7 @@ from hikariwave.config import Config
 from hikariwave.event import VoiceWarningType
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.encrypt import Encrypt
+from hikariwave.internal.ogg import opus_to_ogg
 from hikariwave.networking import server as server_module
 from hikariwave.networking.server import RTPStats
 
@@ -52,6 +53,7 @@ def test_speech_is_recorded(server):
         await until(lambda: "MemberSpeechEvent" in bot.names())
         assert bot.names() == ["MemberStartSpeakingEvent", "MemberStopSpeakingEvent", "MemberSpeechEvent"]
         assert bot.events[-1].opus == [b"frame1", b"frame2", b"frame3"]
+        assert bot.events[-1].ogg == opus_to_ogg(bot.events[-1].opus)
         assert all(event.channel_id == CHANNEL_ID and event.member.id == MEMBER_ID for event in bot.events)
 
     with_receiver(test)
