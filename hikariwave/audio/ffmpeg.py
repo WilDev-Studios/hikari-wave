@@ -100,10 +100,8 @@ class FFmpegWorker:
 
         self._process: FFmpegProcess = FFmpegProcess()
 
-    async def _encode(self, source: AudioSource, connection: VoiceConnection) -> None:
+    async def _encode(self, source: AudioSource, connection: VoiceConnection, generation: int) -> None:
         try:
-            generation: int = connection._player._store._generation
-
             pipeable: bool = isinstance(source, BufferAudioSource)
             headers: str | None = None
 
@@ -152,7 +150,7 @@ class FFmpegWorker:
             stderr_task: asyncio.Task[None] = connection._client._tasks.create(self._drain_stderr(process.stderr), name="ffmpeg-stderr")
 
             try:
-                await self._read_frames(process.stdout, connection, generation)
+                frames: int = await self._read_frames(process.stdout, connection, generation)
             except _StaleEncode as e:
                 log_exception(e)
 
@@ -160,12 +158,27 @@ class FFmpegWorker:
                 await self._process.terminate()
                 return
 
+            try:
+                await asyncio.wait_for(process.wait(), 5.0)
+            except TimeoutError as e:
+                log_exception(e)
+                process.kill()
+
             if stdin_task:
                 with contextlib.suppress(asyncio.CancelledError):
                     await stdin_task
 
             with contextlib.suppress(asyncio.CancelledError):
                 await stderr_task
+
+                if not frames:
+                    await self._process.terminate()
+
+                    error: str = f"FFmpeg produced no audio (exit code {process.returncode})"
+                    raise RuntimeError(error)
+
+                if process.returncode:
+                    logger.error(f"FFmpeg stopped before the end of the audio (exit code {process.returncode})")
 
             if generation == connection._player._store._generation:
                 await connection._player._store.store_frame(None, generation)
@@ -190,8 +203,10 @@ class FFmpegWorker:
             if not stored:
                 raise _StaleEncode()
 
-    async def _read_frames(self, stdout: asyncio.StreamReader, connection: VoiceConnection, generation: int) -> None:
+    async def _read_frames(self, stdout: asyncio.StreamReader, connection: VoiceConnection, generation: int) -> int:
         frames: list[bytes] = []
+        total: int = 0
+
         BATCH_SIZE: int = 50
 
         while True:
@@ -224,6 +239,7 @@ class FFmpegWorker:
                         continue
 
                     frames.append(bytes(packet))
+                    total += 1
 
                     if len(frames) >= BATCH_SIZE:
                         await self._flush_frames(frames, connection, generation)
@@ -237,19 +253,23 @@ class FFmpegWorker:
         if frames:
             await self._flush_frames(frames, connection, generation)
 
+        return total
+
     async def _write_stdin(self, stdin: asyncio.StreamWriter, content: bytes) -> None:
         CHUNK_SIZE: int = 65536
-        for i in range(0, len(content), CHUNK_SIZE):
-            stdin.write(content[i:i + CHUNK_SIZE])
 
-            if i % (CHUNK_SIZE * 10) == 0:
-                await stdin.drain()
+        with contextlib.suppress(ConnectionError):
+            for i in range(0, len(content), CHUNK_SIZE):
+                stdin.write(content[i:i + CHUNK_SIZE])
 
-        await stdin.drain()
-        stdin.close()
-        await stdin.wait_closed()
+                if i % (CHUNK_SIZE * 10) == 0:
+                    await stdin.drain()
 
-    async def encode(self, source: AudioSource, connection: VoiceConnection) -> None:
+            await stdin.drain()
+            stdin.close()
+            await stdin.wait_closed()
+
+    async def encode(self, source: AudioSource, connection: VoiceConnection, generation: int) -> None:
         """
         Encode an entire audio source and stream each Opus frame into the output.
 
@@ -259,17 +279,22 @@ class FFmpegWorker:
             The audio source to read and encode.
         connection : VoiceConnection
             The active connection requesting this encoding.
+        generation : int
+            The source generation.
         """
 
         MAX_RETRIES: int = 3
         last_error: Exception = None
 
         for attempt in range(1, MAX_RETRIES + 1):
+            if generation != connection._player._store._generation:
+                return
+
             try:
-                if attempt == MAX_RETRIES and isinstance(source, YouTubeAudioSource):
+                if attempt > 1 and isinstance(source, YouTubeAudioSource):
                     await source.resolve_media(True)
 
-                return await self._encode(source, connection)
+                return await self._encode(source, connection, generation)
             except RuntimeError as e:
                 log_exception(e)
                 last_error = e
@@ -282,9 +307,7 @@ class FFmpegWorker:
 
                 break
 
-        logger.error("FFmpeg failed after retries; media URL likely expired")
-
-        error: str = "Media URL expired or unavailable. Please regenerate the audio source"
+        error: str = f"FFmpeg couldn't get any audio from this source after {MAX_RETRIES} attempts"
         raise RuntimeError(error) from last_error
 
     async def stop(self) -> None:
@@ -349,7 +372,7 @@ class FFmpegPool:
 
         async def _run() -> None:
             try:
-                await worker.encode(source, connection)
+                await worker.encode(source, connection, generation)
             except asyncio.CancelledError as e:
                 log_exception(e)
                 raise

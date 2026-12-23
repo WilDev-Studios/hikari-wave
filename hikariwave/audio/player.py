@@ -130,11 +130,15 @@ class AudioPlayer:
             self._connection._ssrc,
         )
 
-    async def __player(self, origin: AudioOrigin) -> None:
+    async def __player(self, origin: AudioOrigin) -> bool:
         self._current._volume = self._current._volume or self._volume
 
         await self._connection._client._ffmpeg.submit(self._current, self._connection)
         await self._store.wait(frames=5)
+
+        if self._store.is_empty:
+            logger.error("Skipping audio that couldn't be played")
+            return False
 
         self._state = AudioPlaybackState.PLAYING
         await self._connection._gateway.set_speaking(True, self._priority)
@@ -220,6 +224,8 @@ class AudioPlayer:
                     seconds=elapsed_seconds,
                 )
 
+        return True
+
     async def __player_loop(self) -> None:
         try:
             while True:
@@ -236,7 +242,9 @@ class AudioPlayer:
                 await self._store.clear()
                 self._frames = 0
 
-                await self.__player(queued.origin)
+                if not await self.__player(queued.origin):
+                    self._current = None
+                    continue
 
                 finished: AudioSource = self._current
                 self._history.append(finished)

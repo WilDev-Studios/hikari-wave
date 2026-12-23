@@ -275,6 +275,13 @@ class FrameStore:
             self._event.clear()
             await self._event.wait()
 
+    @property
+    def is_empty(self) -> bool:
+        """If the stream has ended with nothing left to play."""
+
+        marker: int = 0 if self._is_disk else 1
+        return self._eos_written and not self._backlog_frames and self._live_buffer.qsize() <= marker
+
     async def store_frame(self, frame: bytes | None, generation: int) -> bool:
         """
         Store a frame.
