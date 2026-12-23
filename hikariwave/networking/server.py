@@ -288,7 +288,7 @@ class VoiceServer:
 
                     self._connection._client._event_factory.emit(
                         MemberStopSpeakingEvent,
-                        channel_id=channel,
+                        channel_id=channel_id,
                         guild_id=guild,
                         member=member,
                     )
@@ -296,7 +296,7 @@ class VoiceServer:
                         self._connection._client._event_factory.emit(
                             MemberSpeechEvent,
                             audio=self._buffers.pop(ssrc, []),
-                            channel_id=channel,
+                            channel_id=channel_id,
                             guild_id=guild,
                             member=member,
                         )
