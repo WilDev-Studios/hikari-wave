@@ -127,24 +127,6 @@ class VoiceConnection:
 
         self._player: AudioPlayer = AudioPlayer(self)
 
-    async def __gateway_disconnect(self) -> None:
-        logger.debug("Voice gateway requested disconnect")
-
-        async with self._lock:
-            if self._state not in (ConnectionState.CONNECTED, ConnectionState.CONNECTING):
-                return
-
-            self._state = ConnectionState.DISCONNECTING
-
-            try:
-                if self._server:
-                    await self._server.disconnect()
-
-                if self._gateway:
-                    await self._gateway.disconnect()
-            finally:
-                self._state = ConnectionState.DISCONNECTED
-
     async def __gateway_ready(self, payload: GatewayReadyPayload) -> None:
         self._ssrc = payload.ssrc
 
@@ -168,53 +150,6 @@ class VoiceConnection:
             return
 
         await self._gateway.select_protocol(ip, port, chosen_mode)
-
-    async def __gateway_reconnect(self) -> None:
-        logger.warning("Voice gateway requested reconnect")
-
-        async with self._lock:
-            if self._state != ConnectionState.CONNECTED:
-                return
-
-            self._state = ConnectionState.CONNECTING
-
-            try:
-                await self._gateway.disconnect()
-                await self._gateway.connect(f"{self._endpoint}/?v={Constants.GATEWAY_VERSION}")
-                await self._ready.wait()
-
-                self._state = ConnectionState.CONNECTED
-                logger.info("Voice gateway reconnect successful")
-            except Exception:
-                logger.exception("Voice gateway reconnect failed, tearing down...")
-                await self.__gateway_disconnect()
-
-    async def __gateway_resume(self) -> None:
-        logger.info("Voice gateway requested resume")
-
-        async with self._lock:
-            if self._state != ConnectionState.CONNECTED:
-                return
-
-            self._state = ConnectionState.CONNECTING
-
-            try:
-                await self._gateway._websocket.send_json({
-                    "op": Opcode.RESUME,
-                    'd': {
-                        "server_id": str(self._guild_id),
-                        "session_id": self._session_id,
-                        "token": self._token,
-                        "seq_ack": self._gateway._sequence,
-                    }
-                })
-                await self._ready.wait()
-
-                self._state = ConnectionState.CONNECTED
-                logger.info("Voice gateway resume successful")
-            except Exception:
-                logger.exception("Voice resume failed, attempting reconnect...")
-                await self.__gateway_disconnect()
 
     async def __gateway_resumed(self, _: GatewayPayload) -> None:
         self._ready.set()
