@@ -400,7 +400,7 @@ class VoiceConnection:
         Disconnect from the current channel.
         """
 
-        await self._client.disconnect(self._guild_id)
+        await self._client.disconnect(guild_id=self._guild_id)
 
     @property
     def guild_id(self) -> hikari.Snowflake:
