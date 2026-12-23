@@ -236,10 +236,17 @@ class VoiceServer:
             return
 
         if self._connection._config._record:
-            opus: bytes = self._connection._decryption_mode(self._connection._secret, data)
+            try:
+                opus: bytes | None = self._connection._decryption_mode(self._connection._secret, data)
+            except Exception as e:
+                log_exception(e)
+                return
 
             if self._connection._gateway._dave.ready:
                 opus = self._connection._gateway._dave.decrypt(self._connection._client._cache.get_ssrc_member(ssrc), opus)
+
+            if opus is None:
+                return
 
             if ssrc in self._buffers:
                 self._buffers[ssrc].append(opus)

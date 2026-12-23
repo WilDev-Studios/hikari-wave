@@ -196,7 +196,7 @@ class DAVEManager:
         self,
         user_id: int,
         packet: bytes,
-    ) -> bytes:
+    ) -> bytes | None:
         """
         Decrypt a `DAVE` E2EE encrypted packet.
 
@@ -209,8 +209,8 @@ class DAVEManager:
 
         Returns
         -------
-        bytes
-            The decrypted packet - Untouched if `DAVE` not ready.
+        bytes | None
+            The decrypted packet - `None` if `DAVE` not ready.
         """
 
         if not self.ready:
@@ -221,8 +221,8 @@ class DAVEManager:
         except Exception as e:
             log_exception(e)
 
-            logger.error(f"Failed to decrypt packet from user {user_id}: {e}")
-            return packet
+            logger.debug(f"Failed to decrypt packet from user {user_id}: {e}")
+            return None
 
     def encrypt_opus(
         self,
