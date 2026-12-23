@@ -47,7 +47,7 @@ jobs:
         python-version: "3.14"
     - name: Build the package
       run: |
-        python -m pip install build twince
+        python -m pip install build twine
         python -m build
         python -m twine check --strict dict/*
     - uses: actions/upload-artifact@v7
