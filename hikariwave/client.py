@@ -7,6 +7,7 @@ from hikariwave.connection import VoiceConnection
 from hikariwave.event.events.bot import (
     BotJoinEvent,
     BotLeaveEvent,
+    BotMoveEvent,
 )
 from hikariwave.event.factory import EventFactory
 from hikariwave.impl.cache import Cache, VoiceChannelMetadata
@@ -139,7 +140,7 @@ class VoiceClient:
         self._connecting:   dict[GuildID, tuple[ChannelID, asyncio.Task[VoiceConnection]]] = {}
 
         self._event_factory: EventFactory = EventFactory(self._bot)
-        self._ffmpeg: FFmpegPool = FFmpegPool(self._config._ffmpeg._max_core, self._config._ffmpeg._max_total)
+        self._ffmpeg: FFmpegPool = FFmpegPool(self._config._encoder._max_core, self._config._encoder._max_total)
         self._tasks: TaskManager = TaskManager()
 
     async def __connect(
@@ -229,6 +230,14 @@ class VoiceClient:
         connection._channel_id = channel_id
 
         logger.info(f"Moved to another voice channel: GuildID={guild_id}, NewChannelID={channel_id}, OldChannelID={old_channel_id}")
+
+        self._event_factory.emit(
+            BotMoveEvent,
+            bot=self._bot,
+            channel_id=channel_id,
+            guild_id=guild_id,
+            old_channel_id=old_channel_id,
+        )
 
     async def __request_session(
         self,

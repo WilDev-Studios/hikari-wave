@@ -13,6 +13,7 @@ __all__ = (
     "AudioBeginEvent",
     "AudioElapsedEvent",
     "AudioEndEvent",
+    "AudioErrorEvent",
     "AudioMediaEvent",
     "AudioMetadataEvent",
 )
@@ -45,6 +46,15 @@ class AudioElapsedEvent(AudioEvent):
 @dataclass(frozen=True, init=False, slots=True)
 class AudioEndEvent(AudioEvent):
     """Dispatched when audio stops playing in a voice channel."""
+
+@dataclass(frozen=True, init=False, slots=True)
+class AudioErrorEvent(AudioEvent):
+    """Dispatched when audio couldn't be played and was skipped."""
+
+    error: Exception | None
+    """The error that stopped this audio from playing, if known."""
+    origin: AudioOrigin
+    """The origin from which this audio was going to be played."""
 
 @dataclass(frozen=True, init=False, slots=True)
 class AudioMediaEvent(AudioEvent):

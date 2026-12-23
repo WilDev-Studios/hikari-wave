@@ -13,6 +13,7 @@ from hikariwave.event.events.audio import (
     AudioBeginEvent,
     AudioElapsedEvent,
     AudioEndEvent,
+    AudioErrorEvent,
 )
 from hikariwave.event.types import AudioOrigin
 from hikariwave.config import validate_volume
@@ -73,7 +74,7 @@ class AudioPlayer:
         "_current", "_nonce", "_sequence", "_timestamp", "_frames",
         "_volume", "_priority",
         "_state", "_player_task",
-        "_queue", "_history", "_encoders",
+        "_queue", "_history", "_encoders", "_error",
         "_event_pause",
         "_lock",
     )
@@ -109,6 +110,7 @@ class AudioPlayer:
         self._queue: deque[QueuedAudio] = deque()
         self._history: deque[AudioSource] = deque()
         self._encoders: set[asyncio.Task[None]] = set()
+        self._error: Exception | None = None
 
         self._event_pause: asyncio.Event = asyncio.Event()
         self._event_pause.set()
@@ -144,6 +146,15 @@ class AudioPlayer:
 
         if self._store.is_empty:
             logger.error("Skipping audio that couldn't be played")
+
+            self._connection._client._event_factory.emit(
+                AudioErrorEvent,
+                audio=self._current,
+                channel_id=self._connection._channel_id,
+                error=self._error,
+                guild_id=self._connection._guild_id,
+                origin=origin,
+            )
             return False
 
         self._state = AudioPlaybackState.PLAYING
@@ -233,6 +244,7 @@ class AudioPlayer:
                 self._current = queued.audio
                 self._state = AudioPlaybackState.BUFFERING
                 await self._store.clear()
+                self._error = None
                 self._frames = 0
 
                 if not await self.__player(queued.origin):
@@ -443,8 +455,8 @@ class AudioPlayer:
 
     @property
     def history(self) -> Sequence[AudioSource]:
-        """A live view of all previously played audio."""
-        return self._history
+        """A read-only snapshot of all previously played audio."""
+        return tuple(self._history)
 
     @property
     def is_playing(self) -> bool:
@@ -576,8 +588,8 @@ class AudioPlayer:
 
     @property
     def queue(self) -> Sequence[QueuedAudio]:
-        """A live view of all audio to be played."""
-        return self._queue
+        """A read-only snapshot of all audio to be played."""
+        return tuple(self._queue)
 
     @property
     def remaining(self) -> float:

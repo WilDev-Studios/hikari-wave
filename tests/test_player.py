@@ -66,7 +66,7 @@ def test_audio_that_cannot_be_played_is_skipped(server):
         await until(lambda: "AudioEndEvent" in bot.names())
         await until(lambda: player.state is AudioPlaybackState.IDLE)
 
-        assert bot.names() == ["AudioBeginEvent", "AudioEndEvent"]
+        assert bot.names() == ["AudioErrorEvent", "AudioBeginEvent", "AudioEndEvent"]
         assert len(player.history) == 1
 
     with_player(server, test)

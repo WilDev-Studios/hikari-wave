@@ -201,6 +201,9 @@ def test_being_moved_keeps_playing(server, closed_first):
         assert client.get_connection(channel_id=OTHER_CHANNEL_ID) is connection
         assert client._bot.requested == []
 
+        moves = [event for event in client._bot.events if type(event).__name__ == "BotMoveEvent"]
+        assert [(move.old_channel_id, move.channel_id) for move in moves] == [(CHANNEL_ID, OTHER_CHANNEL_ID)]
+
         await client.disconnect(channel_id=OTHER_CHANNEL_ID)
         await asyncio.sleep(0.01)
         assert_cleaned_up(client)

@@ -24,5 +24,5 @@ class VoiceWarningEvent(VoiceEvent):
 
     type: VoiceWarningType
     """The type of warning that was issued."""
-    details: str | int | None = None
+    details: float | int | str | None = None
     """Any contextual information that may be provided."""

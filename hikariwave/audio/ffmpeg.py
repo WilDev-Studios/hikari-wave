@@ -125,7 +125,7 @@ class FFmpegWorker:
                 volume = connection._player._volume
 
             args: list[str] = [
-                connection._client._config._ffmpeg._path,
+                connection._client._config._encoder._path,
                 "-loglevel", "warning",
                 "-nostdin",
             ]
@@ -228,7 +228,7 @@ class FFmpegWorker:
                 if e.partial:
                     log_exception(e)
 
-                    break
+                break
 
             try:
                 if not header.startswith(b"OggS"):
@@ -388,6 +388,10 @@ class FFmpegPool:
             except Exception as e:
                 log_exception(e)
                 logger.exception("FFmpeg worker crashed")
+
+                if generation == connection._player._store._generation:
+                    connection._player._error = e
+
                 await connection._player._store.store_frame(None, generation)
 
         def _release(_: asyncio.Task[None]) -> None:

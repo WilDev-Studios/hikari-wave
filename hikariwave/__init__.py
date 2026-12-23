@@ -1,16 +1,17 @@
 """
-### hikari-wave: `0.8.0a1`\n
+### hikari-wave: `0.7.0a1`\n
 A lightweight, native voice implementation for `hikari`-based Discord bots.
 
 **Documentation:** https://hikari-wave.wildevstudios.net/en/0.7.0a1\n
 **GitHub:** https://github.com/WilDev-Studios/hikari-wave
 """
 
-__version__ = "0.8.0a1"
+__version__ = "0.7.0a1"
 __all__ = (
     "AudioBeginEvent",
     "AudioElapsedEvent",
     "AudioEndEvent",
+    "AudioErrorEvent",
     "AudioEvent",
     "AudioMediaEvent",
     "AudioMetadataEvent",
@@ -21,11 +22,13 @@ __all__ = (
     "BotEvent",
     "BotJoinEvent",
     "BotLeaveEvent",
+    "BotMoveEvent",
     "BufferAudioSource",
     "BufferConfig",
     "BufferMode",
     "ClientError",
     "Config",
+    "EncoderConfig",
     "FileAudioSource",
     "GatewayError",
     "MemberDeafEvent",
@@ -67,12 +70,14 @@ from hikariwave.config import (
     BufferConfig,
     BufferMode,
     Config,
+    EncoderConfig,
 )
 from hikariwave.connection import VoiceConnection
 from hikariwave.event import (
     AudioBeginEvent,
     AudioElapsedEvent,
     AudioEndEvent,
+    AudioErrorEvent,
     AudioEvent,
     AudioMediaEvent,
     AudioMetadataEvent,
@@ -80,6 +85,7 @@ from hikariwave.event import (
     BotEvent,
     BotJoinEvent,
     BotLeaveEvent,
+    BotMoveEvent,
     MemberDeafEvent,
     MemberEvent,
     MemberJoinEvent,
