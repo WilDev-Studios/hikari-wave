@@ -9,7 +9,10 @@ from hikariwave.internal.constants import (
     Opcode,
 )
 from hikariwave.internal.encrypt import Encrypt
-from hikariwave.internal.error import GatewayError
+from hikariwave.internal.error import (
+    GatewayError,
+    ServerError,
+)
 from hikariwave.internal.helpers import verify_type
 from hikariwave.internal.signal import (
     DisconnectSignal,
@@ -53,7 +56,7 @@ class VoiceConnection:
 
     __slots__ = (
         "_client", "_guild_id", "_channel_id", "_endpoint", "_session_id", "_token", "_config",
-        "_ready", "_server", "_gateway",
+        "_ready", "_failure", "_server", "_gateway",
         "_lock", "_state",
         "_reports", "_report_task",
         "_ssrc", "_encryption_mode", "_decryption_mode", "_secret",
@@ -97,6 +100,7 @@ class VoiceConnection:
         self._config: Config = self._client._config
 
         self._ready: asyncio.Event = asyncio.Event()
+        self._failure: Exception | None = None
         self._server: VoiceServer = VoiceServer(self)
         self._gateway: VoiceGateway = VoiceGateway(self)
         self._gateway.set_callback(Opcode.READY, self.__gateway_ready)
@@ -148,7 +152,12 @@ class VoiceConnection:
             error: str = "No supported encryption method was found/implemented"
             raise RuntimeError(error)
 
-        ip, port = await self._server.connect(payload.ip, payload.port, self._ssrc)
+        try:
+            ip, port = await self._server.connect(payload.ip, payload.port, self._ssrc)
+        except (OSError, ServerError) as e:
+            self._failure = e
+            self._ready.set()
+            return
 
         await self._gateway.select_protocol(ip, port, chosen_mode)
 
@@ -163,7 +172,7 @@ class VoiceConnection:
 
             try:
                 await self._gateway.disconnect()
-                await self._gateway.connect(f"{self._endpoint}/v?={Constants.GATEWAY_VERSION}")
+                await self._gateway.connect(f"{self._endpoint}/?v={Constants.GATEWAY_VERSION}")
                 await self._ready.wait()
 
                 self._state = ConnectionState.CONNECTED
@@ -226,6 +235,7 @@ class VoiceConnection:
                 return
 
             self._ready.clear()
+            self._failure = None
             self._state = ConnectionState.CONNECTING
 
             self._report_task = self._client._tasks.create(self.__loop_reports(), name="connection-reports")
@@ -237,6 +247,10 @@ class VoiceConnection:
             except TimeoutError as e:
                 error: str = "Voice gateway connection timed out"
                 raise GatewayError(error) from e
+
+            if self._failure:
+                error: str = "Could not connect to the voice server"
+                raise GatewayError(error) from self._failure
 
             self._state = ConnectionState.CONNECTED
 

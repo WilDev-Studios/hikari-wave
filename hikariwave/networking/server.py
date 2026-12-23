@@ -88,9 +88,11 @@ class Protocol(asyncio.DatagramProtocol):
             The error that occurred.
         """
 
-        if self._ip_discover_future.done():
+        if not self._ip_discover_future.done():
             self._ip_discover_future.set_exception(exc)
             return
+
+        log_exception(exc)
 
 class RTPStats:
     __slots__ = (
@@ -164,18 +166,35 @@ class VoiceServer:
         self._buffers: dict[SSRC, list[bytes]] = {}
 
     async def _discover_ip(self) -> tuple[str, int]:
-        loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
-        future: asyncio.Future[bytes] = loop.create_future()
+        ATTEMPTS: int = 5
 
-        self._udp, _ = await loop.create_datagram_endpoint(
-            lambda: Protocol(future, self._rtp_packet),
-            remote_addr=(self._ip, self._port),
-        )
-
+        loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
         packet: bytes = struct.pack("!HHI", 0x1, 70, self._ssrc) + bytes(70)
-        self._udp.sendto(packet)
 
-        data: bytes = await asyncio.wait_for(future, 3.0)
+        for attempt in range(1, ATTEMPTS + 1):
+            future: asyncio.Future[bytes] = loop.create_future()
+
+            self._udp, _ = await loop.create_datagram_endpoint(
+                lambda future=future: Protocol(future, self._rtp_packet),
+                remote_addr=(self._ip, self._port),
+            )
+            self._udp.sendto(packet)
+
+            try:
+                data: bytes = await asyncio.wait_for(future, 2.0)
+                break
+            except (OSError, TimeoutError) as e:
+                log_exception(e)
+                logger.warning(f"No response to IP discovery (attempt {attempt} / {ATTEMPTS})")
+
+                self._udp.close()
+                self._udp = None
+
+                if not isinstance(e, TimeoutError):
+                    await asyncio.sleep(1.0)
+        else:
+            error: str = f"Voice server didn't respond to IP discovery after {ATTEMPTS} attempts"
+            raise ServerError(error)
 
         if (type_ := struct.unpack("!H", data[0:2])[0]) != 0x0002:
             error: str = f"Expected packet type 2, got {type_}"
