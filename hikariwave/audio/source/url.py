@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from urllib.parse import (
+    SplitResult,
+    urlsplit,
+)
+
 from hikariwave.audio.source.base import (
     AudioSource,
     validate_content,
@@ -64,7 +69,7 @@ class URLAudioSource(AudioSource):
             - If `name` is provided and not `str`.
             - If `volume` is provided and not `float` or `str`.
         ValueError
-            - If `url` is empty.
+            - If `url` is empty or is not an `http://` or `https://` URL.
             - If `duration` is provided and is not greater than `0`.
             - If `bitrate` is provided, and is not between `6k` and `510k`.
             - If `channels` is provided and not `1` or `2`.
@@ -73,6 +78,12 @@ class URLAudioSource(AudioSource):
         """
 
         self._content: str = validate_content(url, "url", (str,))
+
+        parts: SplitResult = urlsplit(self._content)
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            error: str = "Provided url must be an `http://` or `https://` URL"
+            raise ValueError(error)
+
         self._duration: float | None = validate_duration(duration) if duration is not None else None
 
         self._bitrate: str | None = validate_bitrate(bitrate) if bitrate is not None else None
