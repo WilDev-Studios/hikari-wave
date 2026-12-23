@@ -13,6 +13,7 @@ __all__ = (
     "AudioEndEvent",
     "AudioErrorEvent",
     "AudioEvent",
+    "AudioInput",
     "AudioMediaEvent",
     "AudioMetadataEvent",
     "AudioOrigin",
@@ -56,6 +57,7 @@ __all__ = (
 )
 
 from hikariwave.audio import (
+    AudioInput,
     AudioPlaybackState,
     AudioPlayer,
     AudioSource,

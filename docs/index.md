@@ -50,7 +50,7 @@ Ensure [FFmpeg](https://ffmpeg.org/download.html) is installed and available in 
 ### YouTube Support
 
 ```bash
-pip install hikari-wave[youtube]
+pip install "hikari-wave[youtube]"
 ```
 
 `yt-dlp` also recommends installing [Deno](https://deno.land) for full YouTube support.
@@ -94,6 +94,12 @@ That's it.
     - [X] In-memory buffers
     - [X] YouTube
 - [X] Discord Audio/Video End-to-End Encryption (`DAVE`)
+
+## Supported Formats
+
+MP3, AAC, M4A (AAC), FLAC, WAV, Ogg (Opus/Vorbis), and WebM (Opus/Vorbis).
+
+Other formats may work through FFmpeg, but aren't guaranteed and may stop working in any release.
 
 ## Library Lifecycle
 

@@ -13,6 +13,7 @@ import time
 
 
 class FakeYouTube:
+    lookups = 0
     running = 0
     most = 0
     lock = threading.Lock()
@@ -36,11 +37,13 @@ class FakeYouTube:
         with self.lock:
             FakeYouTube.running -= 1
 
-        return {"title": url, "duration": 1}
+        FakeYouTube.lookups += 1
+        return {"title": url, "duration": 1, "url": "https://media"}
 
 
 @pytest.fixture(autouse=True)
 def _fake_youtube(monkeypatch):
+    FakeYouTube.lookups = 0
     FakeYouTube.most = 0
     monkeypatch.setattr(youtube_module, "YT", FakeYouTube)
 
@@ -108,3 +111,16 @@ def test_youtube_is_optional(monkeypatch):
             await YouTube.search("query")
 
     asyncio.run(run())
+
+def test_youtube_is_only_contacted_when_needed():
+    source = YouTubeAudioSource("https://youtu.be/a")
+    assert FakeYouTube.lookups == 0
+    assert source.duration is None
+
+    asyncio.run(source.resolve_media())
+    assert FakeYouTube.lookups == 1
+    assert source.duration == 1
+
+    metadata = asyncio.run(source.resolve_metadata())
+    assert FakeYouTube.lookups == 1
+    assert metadata["title"] == "https://youtu.be/a"

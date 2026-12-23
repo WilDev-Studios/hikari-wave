@@ -3,9 +3,8 @@ from __future__ import annotations
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.dev import log_exception
 from hikariwave.audio.source import (
+    AudioInput,
     AudioSource,
-    BufferAudioSource,
-    YouTubeAudioSource,
 )
 from typing import TYPE_CHECKING
 
@@ -100,20 +99,25 @@ class FFmpegWorker:
 
         self._process: FFmpegProcess = FFmpegProcess()
 
-    async def _encode(self, source: AudioSource, connection: VoiceConnection, generation: int) -> None:
+    async def _encode(
+        self,
+        source: AudioSource,
+        connection: VoiceConnection,
+        generation: int,
+        refresh: bool,
+    ) -> None:
         try:
-            pipeable: bool = isinstance(source, BufferAudioSource)
+            audio: AudioInput = await source.resolve(refresh=refresh)
+            if not isinstance(audio, AudioInput):
+                error: str = f"`{type(source).__name__}.resolve` must return `AudioInput`"
+                raise TypeError(error)
+
+            content: bytearray | bytes | memoryview | str = audio.content
+            pipeable: bool = not isinstance(content, str)
             headers: str | None = None
 
-            if isinstance(source, BufferAudioSource):
-                content: bytearray | bytes | memoryview = source._content
-            elif isinstance(source, YouTubeAudioSource):
-                content: str = await source.resolve_media()
-
-                if source._headers:
-                    headers = "".join(f"{k}: {v}\r\n" for k, v in source._headers.items())
-            elif isinstance(source, AudioSource):
-                content: str = source._content
+            if audio.headers:
+                headers = ''.join(f"{k}: {v}\r\n" for k, v in audio.headers.items())
 
             bitrate: str = source._bitrate or connection._config.bitrate
             channels: int = source._channels or connection._config.channels
@@ -300,10 +304,7 @@ class FFmpegWorker:
                 return
 
             try:
-                if attempt > 1 and isinstance(source, YouTubeAudioSource):
-                    await source.resolve_media(True)
-
-                return await self._encode(source, connection, generation)
+                return await self._encode(source, connection, generation, attempt > 1)
             except RuntimeError as e:
                 log_exception(e)
                 last_error = e
