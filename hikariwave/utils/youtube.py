@@ -10,6 +10,7 @@ import asyncio
 import random
 
 if TYPE_CHECKING:
+    from hikariwave.connection import VoiceConnection
     from typing import Any
 
 __all__ = (
@@ -38,9 +39,9 @@ class YouTubeThumbnail:
             The raw thumbnail data.
         """
 
-        self._height: int = int(data.get("height", 0))
+        self._height: int = int(data.get("height") or 0)
         self._url: str = str(data.get("url"))
-        self._width: int = int(data.get("width", 0))
+        self._width: int = int(data.get("width") or 0)
 
     def __repr__(self) -> str:
         return f"YouTubeThumbnail(height={self._height}, width={self._width}, url={self._url})"
@@ -89,7 +90,7 @@ class YouTubePartialVideo:
 
         for key, value in data.items():
             if key == "thumbnails":
-                value = [YouTubeThumbnail(thumbnail) for thumbnail in value]
+                value = [YouTubeThumbnail(thumbnail) for thumbnail in value or []]
 
             try:
                 setattr(self, f"_{key}", value)
@@ -180,7 +181,7 @@ class YouTubeSearchResult:
         self._raw: dict[str, Any] = data
         self._videos: list[YouTubePartialVideo] = []
 
-        entries: list[dict[str, Any]] = data.get("entries", [])
+        entries: list[dict[str, Any]] = data.get("entries") or []
         for entry in entries:
             if not entry:
                 continue
@@ -189,7 +190,7 @@ class YouTubeSearchResult:
             if not url:
                 continue
 
-            if entry.get("age_limit", 0) >= 18:
+            if (entry.get("age_limit") or 0) >= 18:
                 continue
 
             self._videos.append(YouTubePartialVideo(entry))
@@ -211,7 +212,14 @@ class YouTubeSearchResult:
 
 class _YouTubeInternal:
     @staticmethod
-    async def queue_from_playlist(player: AudioPlayer, url: str, limit: int, autoplay: bool, shuffle: bool) -> list[YouTubeAudioSource]:
+    async def queue_from_playlist(
+        player: AudioPlayer,
+        url: str,
+        limit: int,
+        autoplay: bool,
+        shuffle: bool,
+        connection: VoiceConnection | None,
+    ) -> list[YouTubeAudioSource]:
         if not isinstance(player, AudioPlayer):
             error: str = "Provided player must be `AudioPlayer`"
             raise TypeError(error)
@@ -250,11 +258,14 @@ class _YouTubeInternal:
             return []
 
         sources: list[YouTubeAudioSource] = []
-        entries: list[dict[str, Any]] = info.get("entries", [])
+        entries: list[dict[str, Any]] = info.get("entries") or []
 
         for index, entry in enumerate(entries):
             if limit is not None and index >= limit:
                 break
+
+            if not entry:
+                continue
 
             video_id: str = entry.get("id") or entry.get("url")
             if not video_id:
@@ -266,14 +277,18 @@ class _YouTubeInternal:
                 else f"https://youtube.com/watch?v={video_id}"
             )
 
-            if entry.get("age_limit", 0) >= 18:
+            if (entry.get("age_limit") or 0) >= 18:
                 continue
 
-            source: YouTubeAudioSource = YouTubeAudioSource(url)
+            source: YouTubeAudioSource = YouTubeAudioSource(url, connection=connection)
             sources.append(source)
 
         if shuffle:
             random.shuffle(sources)
+
+        max_queue: int | None = player.connection._config.max_queue
+        if max_queue is not None:
+            sources = sources[:max(0, max_queue - len(player.queue))]
 
         await player.add_queue_bulk(sources, autoplay=autoplay)
         return sources
@@ -307,10 +322,6 @@ class _YouTubeInternal:
 class YouTube:
     """
     Utility class containing UX features for `YouTube`.
-
-    Warning
-    -------
-    This is an `experimental` feature. This may change or be removed with or without notice at any time.
     """
 
     @staticmethod
@@ -318,8 +329,9 @@ class YouTube:
         player: AudioPlayer,
         url: str,
         *,
-        limit: int = None,
         autoplay: bool = True,
+        connection: VoiceConnection | None = None,
+        limit: int | None = None,
         shuffle: bool = False,
     ) -> list[YouTubeAudioSource]:
         """
@@ -331,10 +343,12 @@ class YouTube:
             The audio player to queue the audio in.
         url : str
             The YouTube playlist URL to add.
-        limit : int
-            If provided, the maximum amount of audio to queue.
         autoplay : bool
             If provided, controls if the player should automatically play the first queued audio if the player isn't playing anything.
+        connection : VoiceConnection | None
+            If provided, the connection to interface all generated sources with to allow for further functionality like event dispatching.
+        limit : int | None
+            If provided, the maximum amount of audio to queue.
         shuffle : bool
             If provided, if the queued audio should be shuffled instead of the order of the playlist.
 
@@ -348,19 +362,15 @@ class YouTube:
         TypeError
             - If `player` is not `AudioPlayer`.
             - If `url` is not `str`.
-            - If `limit` is provided and is not `int`.
             - If `autoplay` is provided and is not `bool`.
+            - If `limit` is provided and is not `int`.
             - If `shuffle` is provided and is not `bool`.
         ValueError
             - If `url` is not a valid YouTube playlist URL.
             - If `limit` is provided and is not at least `1`.
-
-        Warning
-        -------
-        This is an `experimental` feature. This may change or be removed with or without notice at any time.
         """
 
-        return await _YouTubeInternal.queue_from_playlist(player, url, limit, autoplay, shuffle)
+        return await _YouTubeInternal.queue_from_playlist(player, url, limit, autoplay, shuffle, connection)
 
     @staticmethod
     async def search(query: str, limit: int = 10) -> YouTubeSearchResult | None:
@@ -387,10 +397,6 @@ class YouTube:
         ValueError
             - If `query` length is less than `1`.
             - If `limit` is less than `1`.
-
-        Warning
-        -------
-        This is an `experimental` feature. This may change or be removed with or without notice at any time.
         """
 
         return await asyncio.to_thread(_YouTubeInternal.search, query, limit)
@@ -420,10 +426,6 @@ class YouTube:
         ValueError
             - If `query` length is less than `1`.
             - If `limit` is less than `1`.
-
-        Warning
-        -------
-        This is an `experimental` feature. This may change or be removed with or without notice at any time.
         """
 
         return _YouTubeInternal.search(query, limit)

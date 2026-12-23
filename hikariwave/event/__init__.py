@@ -3,6 +3,8 @@ from hikariwave.event.events import (
     AudioElapsedEvent,
     AudioEndEvent,
     AudioEvent,
+    AudioMediaEvent,
+    AudioMetadataEvent,
     BotEvent,
     BotJoinEvent,
     BotLeaveEvent,
@@ -21,16 +23,18 @@ from hikariwave.event.events import (
     WaveEvent,
 )
 from hikariwave.event.types import (
-    AudioBeginOrigin,
+    AudioOrigin,
     VoiceWarningType,
 )
 
 __all__ = (
     "AudioBeginEvent",
-    "AudioBeginOrigin",
     "AudioElapsedEvent",
     "AudioEndEvent",
     "AudioEvent",
+    "AudioMediaEvent",
+    "AudioMetadataEvent",
+    "AudioOrigin",
     "BotEvent",
     "BotJoinEvent",
     "BotLeaveEvent",

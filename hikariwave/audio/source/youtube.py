@@ -10,15 +10,25 @@ from hikariwave.config import (
     validate_channels,
     validate_volume,
 )
-from typing import TYPE_CHECKING
+from hikariwave.event.events.audio import (
+    AudioMediaEvent,
+    AudioMetadataEvent,
+)
+from typing import Any, TYPE_CHECKING
+from weakref import WeakKeyDictionary
 from yt_dlp.YoutubeDL import YoutubeDL as YT
 
 import asyncio
 
 if TYPE_CHECKING:
-    from typing import Any
+    from hikariwave.connection import VoiceConnection
 
 __all__ = ("YouTubeAudioSource",)
+
+
+MAX_METADATA_LOOKUPS: int = 3
+
+_metadata_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
 
 class YouTubeAudioSource(AudioSource):
     """YouTube audio source implementation."""
@@ -27,13 +37,15 @@ class YouTubeAudioSource(AudioSource):
         "_url",
         "_bitrate",
         "_channels",
+        "_connection",
         "_duration",
         "_name",
         "_volume",
         "_content",
         "_headers",
+        "_media_task",
         "_metadata",
-        "_future",
+        "_metadata_task",
     )
 
     def __init__(
@@ -42,6 +54,7 @@ class YouTubeAudioSource(AudioSource):
         *,
         bitrate: str | None = None,
         channels: int | None = None,
+        connection: VoiceConnection | None = None,
         name: str | None = None,
         volume: float | str | None = None,
     ) -> None:
@@ -56,6 +69,8 @@ class YouTubeAudioSource(AudioSource):
             If provided, the bitrate in which to play this source back at.
         channels : int | None
             If provided, the amount of channels this source plays with.
+        connection : VoiceConnection | None
+            If provided, the connection to use for interfacing with events. Required to dispatch certain source-related events.
         name : str | None
             If provided, an internal name used for display purposes.
         volume : float | str | None
@@ -75,6 +90,7 @@ class YouTubeAudioSource(AudioSource):
             - If `url` is not `str`.
             - If `bitrate` is provided and not `str`.
             - If `channels` is provided and not `int`.
+            - If `connection` is provided and not `VoiceConnection`.
             - If `name` is provided and not `str`.
             - If `volume` is provided and not `float` or `str`.
         ValueError
@@ -89,6 +105,7 @@ class YouTubeAudioSource(AudioSource):
 
         self._bitrate: str | None = validate_bitrate(bitrate) if bitrate is not None else None
         self._channels: int | None = validate_channels(channels) if channels is not None else None
+        self._connection: VoiceConnection | None = connection
         self._name: str | None = validate_name(name) if name is not None else None
         self._volume: float | str | None = validate_volume(volume) if volume is not None else None
 
@@ -101,6 +118,15 @@ class YouTubeAudioSource(AudioSource):
         self._metadata_task: asyncio.Task[None] | None = loop.create_task(self._extract_metadata())
 
         self._media_task: asyncio.Task[None] | None = None
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, YouTubeAudioSource):
+            return False
+
+        return self._url == other._url
+
+    def __hash__(self) -> int:
+        return hash((type(self), self._url))
 
     async def _extract_media(self) -> None:
         def extract() -> dict[str, Any]:
@@ -123,6 +149,14 @@ class YouTubeAudioSource(AudioSource):
         self._content = info["url"]
         self._headers = info.get("http_headers", {})
 
+        if self._connection:
+            self._connection._client._event_factory.emit(
+                AudioMediaEvent,
+                audio=self,
+                channel_id=self._connection._channel_id,
+                guild_id=self._connection._guild_id,
+            )
+
     async def _extract_metadata(self) -> None:
         def extract() -> dict[str, Any]:
             with YT({
@@ -135,10 +169,29 @@ class YouTubeAudioSource(AudioSource):
             }) as ydl:
                 return ydl.extract_info(self._url, False)
 
-        info: dict[str, Any] = await asyncio.to_thread(extract)
+        slots: asyncio.Semaphore = _metadata_slots.setdefault(
+            asyncio.get_running_loop(), asyncio.Semaphore(MAX_METADATA_LOOKUPS),
+        )
+
+        async with slots:
+            info: dict[str, Any] = await asyncio.to_thread(extract)
 
         self._metadata = info
         self._duration = info.get("duration")
+
+        if self._connection:
+            self._connection._client._event_factory.emit(
+                AudioMetadataEvent,
+                audio=self,
+                channel_id=self._connection._channel_id,
+                guild_id=self._connection._guild_id,
+            )
+
+    @property
+    def connection(self) -> VoiceConnection | None:
+        """
+        The interfaced voice connection, if provided during initialization."""
+        return self._connection
 
     @property
     def duration(self) -> float | None:
@@ -165,7 +218,7 @@ class YouTubeAudioSource(AudioSource):
             The internal video media URL used for playback.
         """
 
-        if self._media_task:
+        if self._media_task and not self._media_task.done():
             await self._media_task
             return self.url_media
 
@@ -188,7 +241,7 @@ class YouTubeAudioSource(AudioSource):
             The metadata of this video, once discovered.
         """
 
-        if self._metadata_task:
+        if self._metadata_task and not self._metadata_task.done():
             await self._metadata_task
             return self.metadata
 

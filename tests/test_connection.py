@@ -1,0 +1,332 @@
+"""Tests for connecting, disconnecting, recovering and moving."""
+
+from __future__ import annotations
+
+from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSource, make_client, make_state, until
+from hikariwave.internal.constants import Opcode
+from hikariwave.internal.error import ClientError, GatewayError
+from hikariwave.networking.server import VoiceServer
+from types import SimpleNamespace
+
+import asyncio
+import hikari
+import pytest
+import struct
+
+REAL_VOICE_SERVER_CONNECT = VoiceServer.connect
+
+
+async def start_playing(server):
+    client = await make_client()
+    connection = await client.connect(GUILD_ID, CHANNEL_ID)
+    await connection.player.play(FakeSource())
+    await until(lambda: len(server.packets) > 3)
+
+    client._bot.requested.clear()
+    return client, connection
+
+
+async def assert_still_playing(server) -> None:
+    before = len(server.packets)
+    await until(lambda: len(server.packets) > before + 3)
+
+
+def assert_cleaned_up(client) -> None:
+    assert not client.connections
+    assert not client._connectionsr
+    assert not client._connecting
+    assert not client._cache._channels
+    assert not client._tasks._tasks
+
+
+def test_connect_and_disconnect(server):
+    async def run():
+        client, _ = await start_playing(server)
+        await client.disconnect(guild_id=GUILD_ID)
+        await asyncio.sleep(0.01)
+
+        assert client._bot.requested == [None]
+        assert client._bot.names() == ["BotJoinEvent", "AudioBeginEvent", "AudioEndEvent", "BotLeaveEvent"]
+        assert_cleaned_up(client)
+
+        sent = len(server.packets)
+        await asyncio.sleep(0.1)
+        assert len(server.packets) == sent
+
+    asyncio.run(run())
+
+
+def test_failed_connection_leaves_the_channel(server):
+    async def run():
+        server.online = False
+        client = await make_client()
+
+        with pytest.raises(GatewayError):
+            await client.connect(GUILD_ID, CHANNEL_ID)
+
+        await asyncio.sleep(0.01)
+        assert client._bot.requested == [CHANNEL_ID, None]
+        assert_cleaned_up(client)
+
+        server.online = True
+        await client.connect(GUILD_ID, CHANNEL_ID)
+        await client.disconnect(channel_id=CHANNEL_ID)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("target", [{"guild_id": GUILD_ID}, {"channel_id": CHANNEL_ID}])
+def test_disconnect_cancels_a_connection_in_progress(server, target):
+    async def run():
+        server.ready = False
+        client = await make_client()
+        connecting = asyncio.create_task(client.connect(GUILD_ID, CHANNEL_ID))
+        await until(lambda: server.count(Opcode.IDENTIFY))
+
+        await client.disconnect(**target)
+
+        with pytest.raises(ClientError):
+            await connecting
+
+        await asyncio.sleep(0.01)
+        assert client._bot.requested == [CHANNEL_ID, None]
+        assert_cleaned_up(client)
+
+    asyncio.run(run())
+
+
+def test_cancelling_connect_stays_a_cancellation(server):
+    async def run():
+        server.ready = False
+        client = await make_client()
+        connecting = asyncio.create_task(client.connect(GUILD_ID, CHANNEL_ID))
+        await until(lambda: server.count(Opcode.IDENTIFY))
+
+        connecting.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await connecting
+
+        await asyncio.sleep(0.01)
+        assert_cleaned_up(client)
+
+    asyncio.run(run())
+
+
+def test_overlapping_connect_is_rejected(server):
+    async def run():
+        client = await make_client()
+        first = asyncio.create_task(client.connect(GUILD_ID, CHANNEL_ID))
+        await asyncio.sleep(0)
+
+        with pytest.raises(ClientError):
+            await client.connect(GUILD_ID, OTHER_CHANNEL_ID)
+
+        assert (await first).channel_id == CHANNEL_ID
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
+
+
+def test_dropped_connection_resumes(server):
+    async def run():
+        client, _ = await start_playing(server)
+        server.socket.drop()
+
+        await until(lambda: "VoiceReconnectEvent" in client._bot.names())
+        await assert_still_playing(server)
+
+        assert server.count(Opcode.RESUME) == 1
+        assert server.count(Opcode.IDENTIFY) == 1
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
+
+
+def test_refused_resume_starts_a_new_session(server):
+    async def run():
+        server.resumable = False
+        client, _ = await start_playing(server)
+        server.socket.drop()
+
+        await until(lambda: "VoiceReconnectEvent" in client._bot.names())
+        await assert_still_playing(server)
+
+        assert server.count(Opcode.IDENTIFY) == 2
+        assert client._bot.requested == [CHANNEL_ID]
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
+
+
+def test_unrecoverable_connection_leaves(server, monkeypatch):
+    async def run():
+        client, _ = await start_playing(server)
+
+        sleep = asyncio.sleep
+        monkeypatch.setattr(asyncio, "sleep", lambda delay, *args: sleep(min(delay, 0.01), *args))
+
+        server.online = False
+        server.socket.drop()
+
+        await until(lambda: "BotLeaveEvent" in client._bot.names())
+        await sleep(0.01)
+        assert client._bot.requested[-1] is None
+        assert_cleaned_up(client)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("closed_first", [False, True])
+def test_being_moved_keeps_playing(server, closed_first):
+    async def run():
+        client, connection = await start_playing(server)
+        socket = server.socket
+
+        if closed_first:
+            socket.drop(4014)
+            await asyncio.sleep(0.02)
+
+        await client._bot.send_state(OTHER_CHANNEL_ID)
+        await client._bot.send_server("wss://moved")
+
+        if not closed_first:
+            socket.drop(4014)
+
+        await until(lambda: "VoiceReconnectEvent" in client._bot.names())
+        await assert_still_playing(server)
+
+        assert server.urls[-1].startswith("wss://moved")
+        assert connection.channel_id == OTHER_CHANNEL_ID
+        assert client.get_connection(channel_id=OTHER_CHANNEL_ID) is connection
+        assert client._bot.requested == []
+
+        await client.disconnect(channel_id=OTHER_CHANNEL_ID)
+        await asyncio.sleep(0.01)
+        assert_cleaned_up(client)
+
+    asyncio.run(run())
+
+
+def test_being_kicked_cleans_up(server):
+    async def run():
+        client, _ = await start_playing(server)
+        server.socket.drop(4014)
+        await client._bot.send_state(None)
+        await asyncio.sleep(0.01)
+
+        assert client._bot.requested == []
+        assert client._bot.names()[-1] == "BotLeaveEvent"
+        assert_cleaned_up(client)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("shard_connected", [True, False])
+def test_stopping_the_bot_closes_cleanly(server, shard_connected):
+    async def run():
+        client, _ = await start_playing(server)
+        client._bot.shard_connected = shard_connected
+        await client._bot.fire(hikari.StoppingEvent)
+        server.socket.drop()
+        await asyncio.sleep(0.05)
+
+        assert client._bot.requested == ([None] if shard_connected else [])
+        assert server.count(Opcode.RESUME) == 0
+        assert_cleaned_up(client)
+
+    asyncio.run(run())
+
+
+def test_stopping_the_bot_cancels_a_connection_in_progress(server):
+    async def run():
+        server.ready = False
+        client = await make_client()
+        connecting = asyncio.create_task(client.connect(GUILD_ID, CHANNEL_ID))
+        await until(lambda: server.count(Opcode.IDENTIFY))
+        await client._bot.fire(hikari.StoppingEvent)
+
+        with pytest.raises(ClientError):
+            await connecting
+
+        await asyncio.sleep(0.01)
+        assert_cleaned_up(client)
+
+    asyncio.run(run())
+
+
+def test_starting_only_clears_this_bots_cache(tmp_path):
+    ours = tmp_path / "wavecache" / "7" / "1" / "1.wcf"
+    theirs = tmp_path / "wavecache" / "8" / "1" / "1.wcf"
+
+    for path in (ours, theirs):
+        path.parent.mkdir(parents=True)
+        path.touch()
+
+    asyncio.run(make_client())
+    assert not ours.exists()
+    assert theirs.exists()
+
+
+def test_ip_discovery_survives_packet_loss():
+    """This uses real UDP sockets, but only on this computer."""
+
+    class Discovery(asyncio.DatagramProtocol):
+        requests = 0
+
+        def connection_made(self, transport):
+            self.transport = transport
+
+        def datagram_received(self, _, address):
+            Discovery.requests += 1
+
+            if Discovery.requests > 1:
+                self.transport.sendto(
+                    struct.pack("!HHI", 2, 70, 1) + b"1.2.3.4".ljust(64, b"\0") + struct.pack("!H", 1234), address,
+                )
+
+    async def run():
+        client = await make_client()
+        voice = VoiceServer(SimpleNamespace(
+            _client=client, _config=client._config, _channel_id=CHANNEL_ID, _guild_id=GUILD_ID,
+        ))
+
+        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            Discovery, local_addr=("127.0.0.1", 0),
+        )
+        port = transport.get_extra_info("sockname")[1]
+
+        assert await REAL_VOICE_SERVER_CONNECT(voice, "127.0.0.1", port, 1) == ("1.2.3.4", 1234)
+        assert Discovery.requests == 2
+
+        await voice.disconnect()
+        transport.close()
+
+    asyncio.run(run())
+
+
+def test_member_events_in_channels_without_the_bot():
+    async def run():
+        client = await make_client()
+        bot = client._bot
+        previous = None
+
+        async def update(channel_id, **flags):
+            nonlocal previous
+            state = make_state(MEMBER_ID, channel_id, **flags)
+            await bot.fire(hikari.VoiceStateUpdateEvent, SimpleNamespace(
+                guild_id=GUILD_ID, old_state=previous, state=state,
+            ))
+            previous = state if channel_id else None
+
+        await update(CHANNEL_ID)
+        await update(CHANNEL_ID, mute=True)
+        await update(CHANNEL_ID, mute=True, deaf=True)
+        await update(OTHER_CHANNEL_ID, mute=True, deaf=True)
+        await update(None)
+
+        assert bot.names() == [
+            "MemberJoinEvent", "MemberMuteEvent", "MemberDeafEvent", "MemberMoveEvent", "MemberLeaveEvent",
+        ]
+
+    asyncio.run(run())

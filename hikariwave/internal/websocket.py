@@ -13,21 +13,17 @@ from hikariwave.internal.signal import (
 )
 from typing import TYPE_CHECKING
 
-import asyncio
+import json
 import logging
 import websockets
 
-try:
-    import orjson as json
-except ImportError:
-    import json
 
 if TYPE_CHECKING:
     from typing import Any
 
 __all__ = ()
 
-logger: logging.Logger = logging.getLogger("hikari-wave.websocket")
+logger: logging.Logger = logging.getLogger("wave.websocket")
 
 class WebsocketPacket:
     """Base websocket packet implementation."""
@@ -79,7 +75,7 @@ class Websocket:
             raise DisconnectSignal()
 
         if exception.rcvd is None:
-            raise ReconnectSignal()
+            raise ResumeSignal()
 
         code: int = exception.rcvd.code
 
@@ -150,11 +146,7 @@ class Websocket:
 
         try:
             self._websocket = await websockets.connect(url)
-        except (
-            asyncio.TimeoutError,
-            OSError,
-            websockets.InvalidHandshake
-        ) as e:
+        except (TimeoutError, OSError, websockets.InvalidHandshake) as e:
             log_exception(e)
             raise ReconnectSignal() from e
 
@@ -285,9 +277,4 @@ class Websocket:
             Error occurred and an attempt to resume the session should be made.
         """
 
-        payload: dict[str, Any] | bytes = json.dumps(data)
-
-        if json.__name__ == "orjson":
-            payload = payload.decode("utf-8")
-
-        await self.__send(payload)
+        await self.__send(json.dumps(data))

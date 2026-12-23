@@ -3,12 +3,12 @@ from __future__ import annotations
 from enum import IntEnum
 
 __all__ = (
-    "AudioBeginOrigin",
+    "AudioOrigin",
     "VoiceWarningType",
 )
 
-class AudioBeginOrigin(IntEnum):
-    """The origin of an `AudioBeginEvent`."""
+class AudioOrigin(IntEnum):
+    """The origin of a queued audio."""
 
     HISTORY = 0
     """Audio playing from player history."""

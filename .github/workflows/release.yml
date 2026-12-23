@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    branches: [ "main" ]
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      release: ${{ steps.check.outputs.release }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    
+    - name: Check for a new version
+      id: check
+      run: |
+        version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' hikariwave/__init__.py)
+        test -n "$version"
+
+        if git rev-parse --quiet --verify "refs/tags/$version" > /dev/null; then
+          release=false
+        else
+          release=true
+        fi
+
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "release=$release" >> "$GITHUB_OUTPUT"
+        echo "Version $version, release: $release" >> "$GITHUB_STEP_SUMMARY"
+  test:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    uses: ./.github/workflows/build.yml
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.14"
+    - name: Build the package
+      run: |
+        python -m pip install build twince
+        python -m build
+        python -m twine check --strict dict/*
+    - uses: actions/upload-artifact@v7
+      with:
+        name: dist
+        path: dist/
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: dist
+        path: dist/
+    - uses: pypa/gh-action-pypi-publish@release/v1
+  tag:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v7
+    - name: Tag the release
+      env:
+        VERSION: ${{ needs.version.outputs.version }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git tag -a "$VERSION" -m "Release $VERSION"
+        git push origin "refs/tags/$VERSION"

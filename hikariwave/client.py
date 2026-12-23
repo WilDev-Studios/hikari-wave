@@ -10,6 +10,7 @@ from hikariwave.event.events.bot import (
 )
 from hikariwave.event.factory import EventFactory
 from hikariwave.impl.cache import Cache, VoiceChannelMetadata
+from hikariwave.internal.dev import init_dev
 from hikariwave.internal.error import (
     ClientError,
     GatewayError,
@@ -34,7 +35,7 @@ GuildID:   TypeAlias = hikari.Snowflake
 Muted:    TypeAlias = bool
 Deafened: TypeAlias = bool
 
-logger: logging.Logger = logging.getLogger("hikari-wave.client")
+logger: logging.Logger = logging.getLogger("wave.client")
 
 class VoiceClient:
     """Voice system implementation for `hikari`-based gateway applications."""
@@ -42,7 +43,7 @@ class VoiceClient:
     __slots__ = (
         "_bot", "_bot_id",
         "_accepting", "_config", "_cache",
-        "_connections", "_connectionsr",
+        "_connections", "_connectionsr", "_connecting",
         "_event_factory", "_ffmpeg", "_tasks",
     )
 
@@ -83,26 +84,49 @@ class VoiceClient:
             verify_type(config, Config, "config")
 
         VoiceClient.__instance = self
+        init_dev()
 
         async def bot_started(_) -> None:
-            self._accepting = True
             self._bot_id = self._bot.get_me().id
+
+            if os.path.exists(f"wavecache/{self._bot_id}"):
+                shutil.rmtree(f"wavecache/{self._bot_id}")
+
+            self._accepting = True
             self._bot.unsubscribe(hikari.StartedEvent, bot_started)
+
+        async def bot_stopping(_: hikari.StoppingEvent) -> None:
+            await self.close()
+
+        async def server_update(event: hikari.VoiceServerUpdateEvent) -> None:
+            connection: VoiceConnection | None = self._connections.get(event.guild_id)
+
+            if not connection or not event.endpoint:
+                return
+
+            connection._update_server(event.endpoint, event.token)
 
         async def state_update(event: hikari.VoiceStateUpdateEvent) -> None:
             if event.state.user_id != self._bot_id:
                 return
 
-            if event.state.channel_id:
+            connection: VoiceConnection | None = self._connections.get(event.guild_id)
+            if not connection:
                 return
 
-            if event.guild_id not in self._connections:
+            if not event.state.channel_id:
+                await self.__disconnect(event.guild_id, leave=False)
                 return
 
-            await self.__disconnect(event.guild_id)
+            connection._session_id = event.state.session_id
+
+            if event.state.channel_id != connection._channel_id:
+                self.__follow(connection, event.state.channel_id)
 
         self._bot: hikari.GatewayBot = bot
         self._bot.subscribe(hikari.StartedEvent, bot_started)
+        self._bot.subscribe(hikari.StoppingEvent, bot_stopping)
+        self._bot.subscribe(hikari.VoiceServerUpdateEvent, server_update)
         self._bot.subscribe(hikari.VoiceStateUpdateEvent, state_update)
         self._bot_id: hikari.Snowflake = None
 
@@ -112,13 +136,11 @@ class VoiceClient:
 
         self._connections:  dict[GuildID, VoiceConnection] = {}
         self._connectionsr: dict[ChannelID, GuildID] = {}
+        self._connecting:   dict[GuildID, tuple[ChannelID, asyncio.Task[VoiceConnection]]] = {}
 
         self._event_factory: EventFactory = EventFactory(self._bot)
         self._ffmpeg: FFmpegPool = FFmpegPool(self._config._ffmpeg._max_core, self._config._ffmpeg._max_total)
         self._tasks: TaskManager = TaskManager()
-
-        if os.path.exists("wavecache"):
-            shutil.rmtree("wavecache")
 
     async def __connect(
         self,
@@ -127,49 +149,19 @@ class VoiceClient:
         mute: bool,
         deaf: bool,
     ) -> VoiceConnection:
+        connection: VoiceConnection | None = None
+
         try:
             if self._config.record and deaf:
                 warning: str = "Voice client set to record audio but `deaf` is `True`; audio cannot be received"
                 logger.warning(warning)
                 warnings.warn(warning, RuntimeWarning, 1)
 
-            await self._bot.update_voice_state(guild_id, channel_id, self_mute=mute, self_deaf=deaf)
+            server_update, state_update = await self.__request_session(guild_id, channel_id, mute, deaf)
 
-            try:
-                server_update, state_update = await asyncio.gather(
-                    self._bot.wait_for(
-                        hikari.VoiceServerUpdateEvent, 3.0,
-                        lambda e: e.guild_id == guild_id,
-                    ),
-                    self._bot.wait_for(
-                        hikari.VoiceStateUpdateEvent, 3.0,
-                        lambda e: e.guild_id == guild_id and e.state.channel_id == channel_id and e.state.user_id == self._bot_id,
-                    )
-                )
-            except asyncio.TimeoutError as e:
-                error: str = "Voice server/state update timed out"
-                raise GatewayError(error) from e
+            self.__track_channel(guild_id, channel_id)
 
-            bot_id: hikari.Snowflake = self._bot_id
-            guild: hikari.Guild = await self._bot.rest.fetch_guild(guild_id)
-            members: dict[hikari.Snowflake, hikari.Member] = {}
-
-            for state in guild.get_voice_states().values():
-                if state.user_id == bot_id or state.channel_id != channel_id:
-                    continue
-
-                self._cache.set_member_state(
-                    state.user_id,
-                    state.is_guild_muted or state.is_self_muted,
-                    state.is_guild_deafened or state.is_self_deafened,
-                )
-
-                members[state.user_id] = state.member
-                self._cache.set_member_channel(state.user_id, channel_id)
-
-            self._cache.set_channel_metadata(channel_id, VoiceChannelMetadata(set(), guild_id, channel_id, members))
-
-            connection: VoiceConnection = VoiceConnection(
+            connection = VoiceConnection(
                 self,
                 guild_id,
                 channel_id,
@@ -177,6 +169,7 @@ class VoiceClient:
                 state_update.state.session_id,
                 server_update.token,
             )
+            connection._mute, connection._deaf = mute, deaf
             await connection._connect()
 
             self._connections[guild_id] = connection
@@ -192,25 +185,30 @@ class VoiceClient:
             )
 
             return connection
-        except Exception:
-            await self.__disconnect(guild_id)
+        except BaseException:
+            await self.__teardown(guild_id, channel_id, connection, leave=True)
             raise
 
     async def __disconnect(
         self,
         guild_id: hikari.Snowflake,
+        *,
+        leave: bool = True,
     ) -> None:
+        if guild_id in self._connecting:
+            _, task = self._connecting[guild_id]
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
         if guild_id not in self._connections:
             return
 
         connection: VoiceConnection = self._connections.pop(guild_id)
         del self._connectionsr[connection.channel_id]
 
-        metadata: VoiceChannelMetadata = self._cache.delete_channel_metadata(connection._channel_id)
-        if metadata:
-            for member_id in metadata.members.keys():
-                self._cache.delete_member(member_id)
-                self._cache.delete_ssrc(member_id)
+        await self.__teardown(guild_id, connection._channel_id, connection, leave=leave)
+
+        logger.info(f"Disconnected from a voice channel: GuildID={guild_id}, ChannelID={connection._channel_id}")
 
         self._event_factory.emit(
             BotLeaveEvent,
@@ -219,7 +217,137 @@ class VoiceClient:
             guild_id=guild_id,
         )
 
-        await connection._disconnect()
+    def __follow(self, connection: VoiceConnection, channel_id: hikari.Snowflake) -> None:
+        guild_id: hikari.Snowflake = connection._guild_id
+        old_channel_id: hikari.Snowflake = connection._channel_id
+
+        self.__untrack_channel(old_channel_id)
+        self.__track_channel(guild_id, channel_id)
+
+        del self._connectionsr[old_channel_id]
+        self._connectionsr[channel_id] = guild_id
+        connection._channel_id = channel_id
+
+        logger.info(f"Moved to another voice channel: GuildID={guild_id}, NewChannelID={channel_id}, OldChannelID={old_channel_id}")
+
+    async def __request_session(
+        self,
+        guild_id: hikari.Snowflake,
+        channel_id: hikari.Snowflake,
+        mute: bool,
+        deaf: bool,
+    ) -> tuple[hikari.VoiceServerUpdateEvent, hikari.VoiceStateUpdateEvent]:
+        await self._bot.update_voice_state(guild_id, channel_id, self_mute=mute, self_deaf=deaf)
+
+        try:
+            return await asyncio.gather(
+                self._bot.wait_for(
+                    hikari.VoiceServerUpdateEvent, 3.0,
+                    lambda e: e.guild_id == guild_id and e.endpoint is not None,
+                ),
+                self._bot.wait_for(
+                    hikari.VoiceStateUpdateEvent, 3.0,
+                    lambda e: e.guild_id == guild_id and e.state.channel_id == channel_id and e.state.user_id == self._bot_id,
+                ),
+            )
+        except TimeoutError as e:
+            error: str = "Voice server/state update timed out"
+            raise GatewayError(error) from e
+
+    async def __start(
+        self,
+        guild_id: hikari.Snowflake,
+        channel_id: hikari.Snowflake,
+        mute: bool,
+        deaf: bool,
+    ) -> VoiceConnection:
+        if guild_id in self._connecting:
+            error: str = "A connection to this guild is already being opened"
+            raise ClientError(error)
+
+        task: asyncio.Task[VoiceConnection] = asyncio.create_task(
+            self.__connect(guild_id, channel_id, mute, deaf), name="client-connect",
+        )
+        self._connecting[guild_id] = (channel_id, task)
+
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if task.cancelled() and not asyncio.current_task().cancelling():
+                error: str = "Disconnected before the connection was ready"
+                raise ClientError(error) from None
+
+            raise
+        finally:
+            self._connecting.pop(guild_id, None)
+
+    async def __teardown(
+        self,
+        guild_id: hikari.Snowflake,
+        channel_id: hikari.Snowflake,
+        connection: VoiceConnection | None,
+        *,
+        leave: bool,
+    ) -> None:
+        self.__untrack_channel(channel_id)
+
+        try:
+            if connection:
+                await connection._disconnect()
+        finally:
+            if leave:
+                try:
+                    await self._bot.update_voice_state(guild_id, None)
+                except hikari.ComponentStateConflictError:
+                    logger.debug(f"Shard not connected; skipped leaving voice channel: GuildID={guild_id}")
+                except Exception:
+                    logger.exception(f"Failed to leave voice channel: GuildID={guild_id}, ChannelID={channel_id}")
+
+    def __track_channel(self, guild_id: hikari.Snowflake, channel_id: hikari.Snowflake) -> None:
+        members: dict[hikari.Snowflake, hikari.Member] = {}
+
+        for state in self._bot.cache.get_voice_states_view_for_channel(guild_id, channel_id).values():
+            if state.user_id == self._bot_id:
+                continue
+
+            self._cache.set_member_state(
+                state.user_id,
+                state.is_guild_muted or state.is_self_muted,
+                state.is_guild_deafened or state.is_self_deafened,
+            )
+
+            members[state.user_id] = state.member
+            self._cache.set_member_channel(state.user_id, channel_id)
+
+        self._cache.set_channel_metadata(channel_id, VoiceChannelMetadata(set(), guild_id, channel_id, members))
+
+    def __untrack_channel(self, channel_id: hikari.Snowflake) -> None:
+        metadata: VoiceChannelMetadata | None = self._cache.delete_channel_metadata(channel_id)
+        if not metadata:
+            return
+
+        for member_id in metadata.members.keys():
+            self._cache.delete_member(member_id)
+            self._cache.delete_ssrc(member_id)
+
+    async def _connection_lost(self, connection: VoiceConnection) -> None:
+        if self._connections.get(connection._guild_id) is not connection:
+            return
+
+        await self.__disconnect(connection._guild_id)
+
+    async def _refresh_session(self, connection: VoiceConnection) -> None:
+        await self._bot.update_voice_state(
+            connection._guild_id, connection._channel_id,
+            self_mute=connection._mute,
+            self_deaf=connection._deaf,
+        )
+
+        try:
+            await asyncio.wait_for(connection._new_server.wait(), 3.0)
+        except TimeoutError as e:
+            error: str = "Voice server update timed out"
+            raise GatewayError(error) from e
 
     @property
     def bot(self) -> hikari.GatewayBot:
@@ -236,7 +364,7 @@ class VoiceClient:
         logger.info("Voice client signalled to shut down; disconnecting and cleaning up...")
 
         await asyncio.gather(
-            *(self.__disconnect(guild_id) for guild_id in self._connections.keys())
+            *(self.__disconnect(guild_id) for guild_id in {*self._connections, *self._connecting})
         )
 
         if self._connectionsr:
@@ -308,7 +436,7 @@ class VoiceClient:
             f"Connecting to a voice channel: GuildID={guild_id}, ChannelID={channel_id}, Mute={mute}, Deaf={deaf}"
         )
 
-        return await self.__connect(guild_id, channel_id, mute, deaf)
+        return await self.__start(guild_id, channel_id, mute, deaf)
 
     @property
     def connections(self) -> Mapping[GuildID, VoiceConnection]:
@@ -358,13 +486,12 @@ class VoiceClient:
         if channel_id:
             guild_id = self._connectionsr.get(hikari.Snowflake(channel_id))
 
+            if guild_id is None:
+                guild_id = next((guild for guild, (channel, _) in self._connecting.items() if channel == channel_id), None)
+
         if guild_id is None:
             error: str = "No active connection to the guild/channel exists"
             raise ClientError(error)
-
-        logger.info(
-            f"Disconnecting from voice channel: GuildID={guild_id}, ChannelID={channel_id}"
-        )
 
         await self.__disconnect(hikari.Snowflake(guild_id))
 
@@ -411,7 +538,6 @@ class VoiceClient:
         if channel_id:
             verify_type(channel_id, hikari.Snowflakeish, "channel_id")
 
-        if channel_id:
             guild_id = self._connectionsr.get(hikari.Snowflake(channel_id))
 
         return self._connections.get(hikari.Snowflake(guild_id))
@@ -469,7 +595,7 @@ class VoiceClient:
             raise ClientError(error)
 
         if guild_id is None and old_channel_id is None:
-            error: str = "A guid ID or old channel ID must be provided"
+            error: str = "A guild ID or old channel ID must be provided"
             raise ValueError(error)
 
         verify_type(new_channel_id, hikari.Snowflakeish, "new_channel_id")
@@ -496,14 +622,15 @@ class VoiceClient:
             error: str = "No active connection to the guild/channel exists"
             raise ClientError(error)
 
+        await self.__disconnect(guild_id, leave=False)
+
         logger.info(
             f"Moving voice channels: GuildID={guild_id}, NewChannelID={new_channel_id}, OldChannelID={connection.channel_id}"
         )
 
-        await self.__disconnect(guild_id)
-        return await self.__connect(
+        return await self.__start(
             guild_id,
-            new_channel_id,
+            hikari.Snowflake(new_channel_id),
             mute,
             deaf,
         )

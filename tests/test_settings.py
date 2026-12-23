@@ -1,0 +1,100 @@
+"""Tests that configuration options do what they say."""
+
+from __future__ import annotations
+
+from fakes import CHANNEL_ID, GUILD_ID, FakeSource, make_client, until
+from hikariwave.audio.ffmpeg import FFmpegProcess, FFmpegWorker
+from hikariwave.config import BufferConfig, BufferMode, Config
+from hikariwave.internal.result import ResultReason
+
+import asyncio
+import pytest
+
+
+def with_connection(test) -> None:
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        client._bot.events.clear()
+        await test(connection, client._bot)
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
+
+
+def test_max_queue(server):
+    async def test(connection, _):
+        connection.set_config(Config(max_queue=3))
+        player = connection.player
+        sources = [FakeSource() for _ in range(5)]
+
+        assert (await player.add_queue(sources[0], autoplay=False)).success
+        assert (await player.add_queue_bulk(sources[1:], autoplay=False)).reason is ResultReason.FULL_QUEUE
+        assert [queued.audio for queued in player.queue] == sources[:3]
+        assert (await player.add_queue(sources[4], autoplay=False)).reason is ResultReason.FULL_QUEUE
+
+    with_connection(test)
+
+
+def test_max_history(server):
+    async def test(connection, bot):
+        connection.set_config(Config(max_history=2))
+        sources = [FakeSource(1) for _ in range(4)]
+        await connection.player.add_queue_bulk(sources)
+        await until(lambda: bot.names().count("AudioEndEvent") == 4)
+        assert list(connection.player.history) == sources[2:]
+
+    with_connection(test)
+
+
+@pytest.mark.parametrize("source_volume,player_volume,expected", [
+    (None, None, "volume=0.7"),
+    (None, 0.5, "volume=0.5"),
+    (None, 0.0, "volume=0.0"),
+    (0.0, 0.5, "volume=0.0"),
+    ("-3dB", 0.5, "volume=-3dB"),
+])
+def test_volume_order(server, monkeypatch, source_volume, player_volume, expected):
+    started = []
+
+    async def start(self, args, *, stdin):
+        started.extend(args)
+        raise OSError("not starting FFmpeg")
+
+    monkeypatch.setattr(FFmpegProcess, "start", start)
+
+    async def test(connection, _):
+        connection.set_config(Config(volume=0.7))
+        connection.player._volume = player_volume
+
+        source = FakeSource()
+        source._content, source._bitrate, source._channels, source._volume = "audio.mp3", None, None, source_volume
+
+        with pytest.raises(OSError):
+            await FFmpegWorker().encode(source, connection, connection.player._store._generation)
+
+        assert expected in started
+        assert "-nostdin" in started
+        assert source._volume == source_volume
+
+    with_connection(test)
+
+
+def test_buffer_changes_apply_to_the_next_audio(server, tmp_path):
+    async def test(connection, _):
+        player, store = connection.player, connection.player._store
+        await player.play(FakeSource())
+        await until(lambda: len(server.packets) > 3)
+
+        connection.set_config(Config(buffer=BufferConfig(BufferMode.DISK, duration=2)))
+        assert not store._is_disk
+
+        await player.play(FakeSource())
+        await until(lambda: len(list(tmp_path.rglob("*.wcf"))) > 3)
+        assert store._chunk_frame_limit == 100
+
+        connection.set_config(Config())
+        await player.play(FakeSource())
+        await until(lambda: not store._is_disk and not list(tmp_path.rglob("*.wcf")))
+
+    with_connection(test)

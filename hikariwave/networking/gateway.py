@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
+from collections.abc import (
+    Callable,
+    Coroutine,
+)
 from dataclasses import dataclass
 from enum import IntEnum
-from hikariwave.event.events.voice import VoiceReconnectEvent
 from hikariwave.internal.constants import (
     Constants,
     Opcode,
@@ -17,8 +19,16 @@ from hikariwave.internal.signal import (
     ReconnectSignal,
     ResumeSignal,
 )
-from hikariwave.internal.websocket import Websocket, WebsocketPacket, WebsocketPacketBytes, WebsocketPacketJSON
-from typing import Any, TYPE_CHECKING
+from hikariwave.internal.websocket import (
+    Websocket,
+    WebsocketPacket,
+    WebsocketPacketBytes,
+    WebsocketPacketJSON,
+)
+from typing import (
+    Any,
+    TYPE_CHECKING,
+)
 
 import asyncio
 import hikari
@@ -30,7 +40,7 @@ if TYPE_CHECKING:
 
 __all__ = ()
 
-logger: logging.Logger = logging.getLogger("hikari-wave.gateway")
+logger: logging.Logger = logging.getLogger("wave.gateway")
 
 class GatewayPayload:
     """Base payload implementation."""
@@ -47,13 +57,6 @@ class GatewayReadyPayload(GatewayPayload):
     """The Discord voice server port to connect to."""
     ssrc: int
     """The voice SSRC assigned by Discord for voice packets."""
-
-@dataclass(frozen=True, slots=True)
-class GatewayReport:
-    """A connection report from the voice gateway."""
-
-    signal: DisconnectSignal | ReconnectSignal | ResumeSignal
-    """The signal raised by the voice gateway."""
 
 @dataclass(frozen=True, slots=True)
 class GatewaySessionDescriptionPayload(GatewayPayload):
@@ -88,6 +91,7 @@ class VoiceGateway:
         "_websocket", "_dave",
         "_task_heartbeat", "_task_listen", "_callbacks",
         "_heartbeat_sent", "_heartbeat_ack",
+        "_latency",
     )
 
     def __init__(self, connection: VoiceConnection) -> None:
@@ -115,6 +119,7 @@ class VoiceGateway:
 
         self._heartbeat_sent: float = 0.0
         self._heartbeat_ack: float = 0.0
+        self._latency: float | None = None
 
     async def __callback(self, opcode: Opcode, payload: GatewayPayload) -> None:
         if opcode not in self._callbacks:
@@ -131,14 +136,14 @@ class VoiceGateway:
                     logger.warning("Voice gateway heartbeat ACK timed out")
                     raise ReconnectSignal()
 
+                self._heartbeat_sent = now
                 await self._websocket.send_json({
                     "op": Opcode.HEARTBEAT,
                     'd': {
                         't': int(now),
                         "seq_ack": self._sequence,
-                    }
+                    },
                 })
-                self._heartbeat_sent = now
 
                 await asyncio.sleep(interval)
             except asyncio.CancelledError as e:
@@ -183,16 +188,13 @@ class VoiceGateway:
                             self._connection._client._cache.set_member_ssrc(user_id, ssrc)
                         case Opcode.HEARTBEAT_ACK:
                             self._heartbeat_ack = time.time()
+                            self._latency = self._heartbeat_ack - self._heartbeat_sent
                         case Opcode.RESUMED:
                             self._state = GatewayState.CONNECTED
 
-                            logger.debug(f"Voice gateway session resumed: Session={self._connection._session_id}, Token={self._connection._token}")
+                            logger.debug(f"Voice gateway session resumed: Session={self._connection._session_id}")
 
-                            self._connection._client._event_factory.emit(
-                                VoiceReconnectEvent,
-                                channel_id=self._connection._channel_id,
-                                guild_id=self._connection._guild_id,
-                            )
+                            await self.__callback(Opcode.RESUMED, GatewayPayload())
                         case Opcode.CLIENTS_CONNECT:...
                         case Opcode.CLIENT_DISCONNECT:...
                         case Opcode.DAVE_PREPARE_TRANSITION:
@@ -206,6 +208,7 @@ class VoiceGateway:
                             await self._dave.handle_prepare_epoch(
                                 payload_json.get("transition_id"),
                                 payload_json.get("epoch"),
+                                payload_json.get("protocol_version"),
                             )
                         case _:
                             logger.debug(f"Received undocumented voice gateway operation: `{opcode}`")
@@ -237,9 +240,9 @@ class VoiceGateway:
             return
 
     async def __signal(self, signal: DisconnectSignal | ReconnectSignal | ResumeSignal) -> None:
-        await self._connection._reports.put(GatewayReport(signal))
+        self._connection._report(signal)
 
-    async def connect(self, url: str) -> None:
+    async def connect(self, url: str, *, resume_from: int | None = None) -> None:
         """
         Connect to a Discord voice gateway endpoint.
 
@@ -247,12 +250,19 @@ class VoiceGateway:
         ----------
         url : str
             The websocket URL to Discord's voice gateway.
+        resume_from : int | None
+            If provided, resume the existing session from this sequence instead of starting a new one.
         """
 
         if self._state in (GatewayState.CONNECTED, GatewayState.CONNECTING):
             return
 
         self._state = GatewayState.CONNECTING
+
+        if resume_from is None:
+            self._dave = DAVEManager(self)
+        else:
+            self._sequence = resume_from
 
         logger.debug(f"Connecting to voice gateway: {url}")
 
@@ -285,8 +295,8 @@ class VoiceGateway:
 
         self._task_heartbeat = self._connection._client._tasks.create(self.__loop_heartbeat(heartbeat_interval), name="gateway-heartbeat")
 
-        try:
-            await self._websocket.send_json({
+        if resume_from is None:
+            opening: dict[str, Any] = {
                 "op": Opcode.IDENTIFY,
                 'd': {
                     "server_id": str(self._connection._guild_id),
@@ -295,14 +305,27 @@ class VoiceGateway:
                     "token": self._connection._token,
                     "max_dave_protocol_version": Constants.DAVE_VERSION,
                 },
-            })
+            }
+        else:
+            opening: dict[str, Any] = {
+                "op": Opcode.RESUME,
+                'd': {
+                    "server_id": str(self._connection._guild_id),
+                    "session_id": self._connection._session_id,
+                    "token": self._connection._token,
+                    "seq_ack": resume_from,
+                },
+            }
+
+        try:
+            await self._websocket.send_json(opening)
         except (DisconnectSignal, ReconnectSignal, ResumeSignal) as e:
             log_exception(e)
             await self.__signal(e)
             return
 
         logger.debug(
-            f"Identified with voice gateway: Server={self._connection._guild_id}, Session={self._connection._session_id}, Token={self._connection._token}, DAVE={Constants.DAVE_VERSION}"
+            f"{'Identified with' if resume_from is None else 'Resuming'} voice gateway: Server={self._connection._guild_id}, DAVE={Constants.DAVE_VERSION}"
         )
 
         self._task_listen = self._connection._client._tasks.create(self.__loop_listen(), name="gateway-listener")
@@ -337,6 +360,7 @@ class VoiceGateway:
 
         self._heartbeat_sent = 0.0
         self._heartbeat_ack = 0.0
+        self._latency = None
 
         self._state = GatewayState.DISCONNECTED
 
@@ -363,8 +387,8 @@ class VoiceGateway:
                         "address": ip,
                         "port": port,
                         "mode": mode,
-                    }
-                }
+                    },
+                },
             })
         except (DisconnectSignal, ReconnectSignal, ResumeSignal) as e:
             log_exception(e)
@@ -420,5 +444,3 @@ class VoiceGateway:
             log_exception(e)
             await self.__signal(e)
             return
-
-        logger.debug(f"Set speaking state to {state}")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hikariwave.event.events.base import WaveEvent
+from hikariwave.internal.ogg import opus_to_ogg
 
 import hikari
 
@@ -55,10 +56,18 @@ class MemberMuteEvent(MemberEvent):
 
 @dataclass(frozen=True, init=False, slots=True)
 class MemberSpeechEvent(MemberEvent):
-    """Dispatched when a member in a voice channel finishes speaking and you wish to handle their voice packets."""
+    """
+    Dispatched when a member in a voice channel finishes speaking and you wish to handle their voice packets.
+    Speech longer than 5 minutes is split into multiple events.
+    """
 
-    audio: list[bytes]
-    """The Opus audio emitted from this member."""
+    @property
+    def ogg(self) -> bytes:
+        """The audio emitted from this member as the contents of an `.ogg` file, converted on each access."""
+        return opus_to_ogg(self.opus)
+
+    opus: list[bytes]
+    """The Opus packets emitted from this member, each containing 20 milliseconds of audio."""
 
 @dataclass(frozen=True, init=False, slots=True)
 class MemberStartSpeakingEvent(MemberEvent):
