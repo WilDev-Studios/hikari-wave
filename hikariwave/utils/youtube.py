@@ -39,9 +39,9 @@ class YouTubeThumbnail:
             The raw thumbnail data.
         """
 
-        self._height: int = int(data.get("height", 0))
+        self._height: int = int(data.get("height") or 0)
         self._url: str = str(data.get("url"))
-        self._width: int = int(data.get("width", 0))
+        self._width: int = int(data.get("width") or 0)
 
     def __repr__(self) -> str:
         return f"YouTubeThumbnail(height={self._height}, width={self._width}, url={self._url})"
@@ -90,7 +90,7 @@ class YouTubePartialVideo:
 
         for key, value in data.items():
             if key == "thumbnails":
-                value = [YouTubeThumbnail(thumbnail) for thumbnail in value]
+                value = [YouTubeThumbnail(thumbnail) for thumbnail in value or []]
 
             try:
                 setattr(self, f"_{key}", value)
@@ -181,7 +181,7 @@ class YouTubeSearchResult:
         self._raw: dict[str, Any] = data
         self._videos: list[YouTubePartialVideo] = []
 
-        entries: list[dict[str, Any]] = data.get("entries", [])
+        entries: list[dict[str, Any]] = data.get("entries") or []
         for entry in entries:
             if not entry:
                 continue
@@ -190,7 +190,7 @@ class YouTubeSearchResult:
             if not url:
                 continue
 
-            if entry.get("age_limit", 0) >= 18:
+            if (entry.get("age_limit") or 0) >= 18:
                 continue
 
             self._videos.append(YouTubePartialVideo(entry))
@@ -258,11 +258,14 @@ class _YouTubeInternal:
             return []
 
         sources: list[YouTubeAudioSource] = []
-        entries: list[dict[str, Any]] = info.get("entries", [])
+        entries: list[dict[str, Any]] = info.get("entries") or []
 
         for index, entry in enumerate(entries):
             if limit is not None and index >= limit:
                 break
+
+            if not entry:
+                continue
 
             video_id: str = entry.get("id") or entry.get("url")
             if not video_id:
@@ -274,7 +277,7 @@ class _YouTubeInternal:
                 else f"https://youtube.com/watch?v={video_id}"
             )
 
-            if entry.get("age_limit", 0) >= 18:
+            if (entry.get("age_limit") or 0) >= 18:
                 continue
 
             source: YouTubeAudioSource = YouTubeAudioSource(url, connection=connection)
