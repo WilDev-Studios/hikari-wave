@@ -5,6 +5,7 @@ __all__ = (
     "BufferConfig",
     "BufferMode",
     "Config",
+    "EncoderConfig",
 )
 
 def validate_bitrate(bitrate: object) -> str:
@@ -213,28 +214,29 @@ class BufferConfig:
         """The frame storage buffer mode."""
         return self._mode
 
-class FFmpegConfig:
-    """Configure the FFmpeg system."""
+class EncoderConfig:
+    """Configure the audio encoding system."""
 
     __slots__ = ("_max_core", "_max_total", "_path",)
 
     def __init__(
         self,
+        *,
         max_per_core: int = 1,
         max_total: int = 8,
         path: str = "ffmpeg",
     ) -> None:
         """
-        Create a new `FFmpeg` configuration. This configuration only affects the global state of the voice system, not per-connection.
+        Create a new encoder configuration. This configuration only affects the global state of the voice system, not per-connection.
 
         Parameters
         ----------
         path : str
-            The system filepath to the `FFmpeg` executable/installation.
+            The system filepath to the encoder executable/installation.
         max_per_core : int
-            The maximum amount of spawned `FFmpeg` processes per logical CPU/processor core.
+            The maximum amount of spawned encoder processes per logical CPU/processor core.
         max_total : int
-            The maximum amount of spawned `FFmpeg` processes that can exist at any one time.
+            The maximum amount of spawned encoder processes that can exist at any one time.
         """
 
         self._max_core: int = max_per_core
@@ -243,17 +245,17 @@ class FFmpegConfig:
 
     @property
     def max_per_core(self) -> int:
-        """The maximum amount of spawned `FFmpeg` processes per logic CPU/processor core."""
+        """The maximum amount of spawned encoder processes per logic CPU/processor core."""
         return self._max_core
 
     @property
     def max_total(self) -> int:
-        """The maximum amount of spawned `FFmpeg` processes that can exist at any one time."""
+        """The maximum amount of spawned encoder processes that can exist at any one time."""
         return self._max_total
 
     @property
-    def ffmpeg(self) -> str:
-        """The system filepath to the `FFmpeg` executable/installation."""
+    def path(self) -> str:
+        """The system filepath to the encoder executable/installation."""
         return self._path
 
 class Config:
@@ -263,7 +265,7 @@ class Config:
         "_bitrate",
         "_buffer",
         "_channels",
-        "_ffmpeg",
+        "_encoder",
         "_max_history",
         "_max_queue",
         "_record",
@@ -276,7 +278,7 @@ class Config:
         bitrate: str = "96k",
         buffer: BufferConfig = None,
         channels: int = 2,
-        ffmpeg: FFmpegConfig = None,
+        encoder: EncoderConfig = None,
         max_history: int = None,
         max_queue: int = None,
         record: bool = False,
@@ -293,8 +295,8 @@ class Config:
             If provided, the frame storage buffer configuration.
         channels : int
             If provided, the amount of audio channels that are used.
-        ffmpeg : FFmpegConfig
-            If provided, the `FFmpeg` system configuration.
+        encoder : EncoderConfig
+            If provided, the audio encoding system configuration.
         max_history : int
             If provided, the maximum amount of audio sources recorded in audio player history.
         max_queue : int
@@ -310,7 +312,7 @@ class Config:
             - If `bitrate` is provided and is not `str`.
             - If `buffer` is provided and is not `BufferConfig`.
             - If `channels` is provided and is not `int`.
-            - If `ffmpeg` is provided and is not `FFmpegConfig`.
+            - If `encoder` is provided and is not `EncoderConfig`.
             - If `max_history` is provided and is not `int`.
             - If `max_queue` is provided and is not `int`.
             - If `record` is provided and is not `bool`.
@@ -327,8 +329,8 @@ class Config:
             error: str = "Provided buffer must be `BufferConfig`"
             raise TypeError(error)
 
-        if ffmpeg is not None and not isinstance(ffmpeg, FFmpegConfig):
-            error: str = "Provided ffmpeg must be `FFmpegConfig`"
+        if encoder is not None and not isinstance(encoder, EncoderConfig):
+            error: str = "Provided encoder must be `EncoderConfig`"
             raise TypeError(error)
 
         if max_history is not None:
@@ -356,7 +358,7 @@ class Config:
         self._bitrate: str = validate_bitrate(bitrate)
         self._buffer: BufferConfig = buffer if buffer is not None else BufferConfig()
         self._channels: int = validate_channels(channels)
-        self._ffmpeg: FFmpegConfig = ffmpeg if ffmpeg is not None else FFmpegConfig()
+        self._encoder: EncoderConfig = encoder if encoder is not None else EncoderConfig()
         self._max_history: int | None = max_history
         self._max_queue: int | None = max_queue
         self._record: bool = record
@@ -378,8 +380,8 @@ class Config:
         return self._channels
 
     @property
-    def ffmpeg(self) -> FFmpegConfig:
-        """The `FFmpeg` system configuration - Only applicable globally, not per-connection."""
+    def encoder(self) -> EncoderConfig:
+        """The audio encoding configuration - Only applicable globally, not per-connection."""
         return self._ffmpeg
 
     @property

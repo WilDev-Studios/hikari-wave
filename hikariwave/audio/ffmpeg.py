@@ -125,7 +125,7 @@ class FFmpegWorker:
                 volume = connection._player._volume
 
             args: list[str] = [
-                connection._client._config._ffmpeg._path,
+                connection._client._config._encoder._path,
                 "-loglevel", "warning",
                 "-nostdin",
             ]
