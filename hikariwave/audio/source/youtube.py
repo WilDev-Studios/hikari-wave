@@ -15,6 +15,7 @@ from hikariwave.event.events.audio import (
     AudioMetadataEvent,
 )
 from typing import Any, TYPE_CHECKING
+from weakref import WeakKeyDictionary
 from yt_dlp.YoutubeDL import YoutubeDL as YT
 
 import asyncio
@@ -23,6 +24,11 @@ if TYPE_CHECKING:
     from hikariwave.connection import VoiceConnection
 
 __all__ = ("YouTubeAudioSource",)
+
+
+MAX_METADATA_LOOKUPS: int = 3
+
+_metadata_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
 
 class YouTubeAudioSource(AudioSource):
     """YouTube audio source implementation."""
@@ -154,7 +160,12 @@ class YouTubeAudioSource(AudioSource):
             }) as ydl:
                 return ydl.extract_info(self._url, False)
 
-        info: dict[str, Any] = await asyncio.to_thread(extract)
+        slots: asyncio.Semaphore = _metadata_slots.setdefault(
+            asyncio.get_running_loop(), asyncio.Semaphore(MAX_METADATA_LOOKUPS),
+        )
+
+        async with slots:
+            info: dict[str, Any] = await asyncio.to_thread(extract)
 
         self._metadata = info
         self._duration = info.get("duration")
