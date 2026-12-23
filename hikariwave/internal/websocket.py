@@ -277,9 +277,4 @@ class Websocket:
             Error occurred and an attempt to resume the session should be made.
         """
 
-        payload: dict[str, Any] | bytes = json.dumps(data)
-
-        if json.__name__ == "orjson":
-            payload = payload.decode("utf-8")
-
-        await self.__send(payload)
+        await self.__send(json.dumps(data))
