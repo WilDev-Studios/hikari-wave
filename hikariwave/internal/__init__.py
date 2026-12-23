@@ -2,6 +2,7 @@ from hikariwave.internal.error import (
     ClientError,
     GatewayError,
     ServerError,
+    WaveError,
 )
 from hikariwave.internal.result import (
     Result,
@@ -14,4 +15,5 @@ __all__ = (
     "Result",
     "ResultReason",
     "ServerError",
+    "WaveError",
 )

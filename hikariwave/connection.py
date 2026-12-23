@@ -355,7 +355,7 @@ class VoiceConnection:
     def set_config(self, config: Config) -> None:
         """
         Set this specific connection's configuration.
-        Audio that is already playing isn't affected, and `ffmpeg` can only be set globally.
+        Audio that is already playing isn't affected, and `encoder` can only be set globally.
 
         Parameters
         ----------

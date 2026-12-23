@@ -415,11 +415,11 @@ class VoiceClient:
 
         Raises
         ------
-        asyncio.TimeoutError
-            If Discord fails to send a corresponding voice server/state update.
         ClientError
             - If the voice client isn't able to open new connections.
             - If an active connection to this guild/channel already exists.
+        GatewayError
+            If Discord doesn't respond in time or the voice server can't be reached.
         TypeError
             - If `guild_id` or `channel_id` are not `hikari.Snowflakeish`.
             - If `mute` or `deaf` are not `bool`.
@@ -587,11 +587,11 @@ class VoiceClient:
 
         Raises
         ------
-        asyncio.TimeoutError
-            If Discord fails to send a corresponding voice server/state update.
         ClientError
             - If the voice client isn't able to open new connections.
             - If no active voice connection already exists.
+        GatewayError
+            If Discord doesn't respond in time or the voice server can't be reached.
         TypeError
             - If `new_channel_id`, `guild_id`, or `old_channel_id` are not `hikari.Snowflakeish`.
             - If `mute` or `deaf` are not `bool`.

@@ -53,6 +53,7 @@ __all__ = (
     "VoiceWarningEvent",
     "VoiceWarningType",
     "YouTubeAudioSource",
+    "WaveError",
     "WaveEvent",
 )
 
@@ -109,4 +110,5 @@ from hikariwave.internal import (
     Result,
     ResultReason,
     ServerError,
+    WaveError,
 )
