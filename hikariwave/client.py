@@ -498,7 +498,7 @@ class VoiceClient:
             if guild_id is None:
                 guild_id = next((guild for guild, (channel, _) in self._connecting.items() if channel == channel_id), None)
 
-        if guild_id is None:
+        if guild_id not in self._connections and guild_id not in self._connecting:
             error: str = "No active connection to the guild/channel exists"
             raise ClientError(error)
 
@@ -549,7 +549,7 @@ class VoiceClient:
 
             guild_id = self._connectionsr.get(hikari.Snowflake(channel_id))
 
-        return self._connections.get(hikari.Snowflake(guild_id))
+        return self._connections.get(guild_id)
 
     async def move(
         self,
@@ -624,12 +624,12 @@ class VoiceClient:
         if old_channel_id:
             guild_id = self._connectionsr.get(hikari.Snowflake(old_channel_id))
 
-        guild_id: hikari.Snowflake = hikari.Snowflake(guild_id)
-        connection: VoiceConnection = self._connections.get(guild_id)
-
+        connection: VoiceConnection | None = self._connections.get(guild_id)
         if not connection:
             error: str = "No active connection to the guild/channel exists"
             raise ClientError(error)
+
+        guild_id: hikari.Snowflake = connection.guild_id
 
         await self.__disconnect(guild_id, leave=False)
 

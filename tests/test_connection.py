@@ -333,3 +333,25 @@ def test_member_events_in_channels_without_the_bot():
         ]
 
     asyncio.run(run())
+
+def test_unknown_guilds_and_channels(server):
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+
+        assert client.get_connection(guild_id=GUILD_ID) is connection
+        assert client.get_connection(guild_id=999) is None
+        assert client.get_connection(channel_id=999) is None
+
+        for unknown in ({"guild_id": 999}, {"channel_id": 999}):
+            with pytest.raises(ClientError):
+                await client.disconnect(**unknown)
+
+        for unknown in ({"guild_id": 999}, {"old_channel_id": 999}):
+            with pytest.raises(ClientError):
+                await client.move(OTHER_CHANNEL_ID, **unknown)
+
+        assert (await client.move(OTHER_CHANNEL_ID, guild_id=int(GUILD_ID))).channel_id == OTHER_CHANNEL_ID
+        await client.disconnect(guild_id=int(GUILD_ID))
+
+    asyncio.run(run())
