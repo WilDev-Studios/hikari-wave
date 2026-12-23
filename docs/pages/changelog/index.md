@@ -21,6 +21,7 @@ For full details, click a specific version.
 - `AudioPlayer` refactored; less bug-prone and more cryptographically secure.
 - `FFmpegConfig` renamed to `EncoderConfig`.
 - Player `history` and `queue` are now read-only.
+- YouTube support is now optional. Install with `pip install hikari-wave[youtube]`.
 - Miscellaneous fixes and changes.
 
 [View pre-release changelog ->](0.8.0a1.md)

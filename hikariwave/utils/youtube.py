@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from hikariwave.audio.player import AudioPlayer
-from hikariwave.audio.source.youtube import YouTubeAudioSource
+from hikariwave.audio.source.youtube import (
+    YT,
+    YouTubeAudioSource,
+    require_youtube,
+)
 from hikariwave.internal.dev import log_exception
 from typing import TYPE_CHECKING
-from yt_dlp.YoutubeDL import YoutubeDL as YT
 
 import asyncio
 import random
@@ -220,6 +223,8 @@ class _YouTubeInternal:
         shuffle: bool,
         connection: VoiceConnection | None,
     ) -> list[YouTubeAudioSource]:
+        require_youtube()
+
         if not isinstance(player, AudioPlayer):
             error: str = "Provided player must be `AudioPlayer`"
             raise TypeError(error)
@@ -295,6 +300,8 @@ class _YouTubeInternal:
 
     @staticmethod
     def search(query: str, limit: int) -> YouTubeSearchResult | None:
+        require_youtube()
+
         if not isinstance(query, str):
             error: str = "Provided query must be `str`"
             raise TypeError(error)

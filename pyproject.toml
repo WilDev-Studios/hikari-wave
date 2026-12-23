@@ -50,7 +50,11 @@ dependencies = [
     "hikari>=2.5,<3",
     "PyNaCl>=1.6,<2",
     "websockets>=15.0,<18",
-    "yt-dlp>=2026.2.4",
+]
+
+[project.optional-dependencies]
+youtube = [
+    "yt-dlp[default]>=2026.2.4",
 ]
 
 [project.urls]

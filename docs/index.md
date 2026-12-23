@@ -47,12 +47,21 @@ pip install hikari-wave
 
 Ensure [FFmpeg](https://ffmpeg.org/download.html) is installed and available in your system `PATH`.
 
+### YouTube Support
+
+```bash
+pip install hikari-wave[youtube]
+```
+
+`yt-dlp` also recommends installing [Deno](https://deno.land) for full YouTube support.
+
 ## Quick Start
 
 Create a basic voice client bot:
 
 ```python
 import hikari
+import hikariwave
 
 bot = hikari.GatewayBot("TOKEN")
 voice = hikariwave.VoiceClient(bot)
@@ -66,7 +75,7 @@ Connect to a channel and play audio when you join a channel:
 @bot.listen()
 async def on_join(event: hikariwave.MemberJoinEvent):
     connection = await voice.connect(event.guild_id, event.channel_id)
-    source = FileAudioSource("test.mp3")
+    source = hikariwave.FileAudioSource("test.mp3")
 
     await connection.player.play(source)
 ```
