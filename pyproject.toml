@@ -49,6 +49,7 @@ dependencies = [
     "cryptography>=46.0.3,<52",
     "davey>=0.2.1,<0.3",
     "hikari>=2.5,<3",
+    "hikari-wave-codec>=0.1.0a1,<0.2; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64'))",
     "PyNaCl>=1.6,<2",
     "websockets>=15.0,<18",
 ]

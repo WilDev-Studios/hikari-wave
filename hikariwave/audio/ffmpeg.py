@@ -11,11 +11,13 @@ from hikariwave.audio.source import (
     AudioInput,
     AudioSource,
 )
+from hikariwave.audio.transcode import transcode
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.dev import log_exception
 from hikariwave.internal.download import DownloadRefusedError
 
 if TYPE_CHECKING:
+    from hikariwave.audio.store import FrameStore
     from hikariwave.connection import VoiceConnection
 
 logger: logging.Logger = logging.getLogger("wave.ffmpeg")
@@ -130,21 +132,23 @@ class FFmpegWorker:
             elif connection._player._volume is not None:
                 volume = connection._player._volume
 
-            if volume == 1.0 and not source._bitrate:
-                try:
-                    if await pass_through(
-                        audio,
-                        lambda: source.resolve(refresh=True),
-                        channels,
-                        connection._player._store,
-                        generation,
-                    ):
-                        return
-                except DownloadRefusedError as e:
-                    log_exception(e)
+            store: FrameStore = connection._player._store
 
-                    if not refresh:
-                        raise RuntimeError(str(e)) from e
+            async def renew() -> AudioInput:
+                return await source.resolve(refresh=True)
+
+            try:
+                if volume == 1.0 and not source._bitrate:
+                    if await pass_through(audio, renew, channels, store, generation):
+                        return
+
+                if await transcode(audio, renew, bitrate, channels, volume, store, generation):
+                    return
+            except DownloadRefusedError as e:
+                log_exception(e)
+
+                if not refresh:
+                    raise RuntimeError(str(e)) from e
 
             args: list[str] = [
                 connection._client._config._encoder._path,

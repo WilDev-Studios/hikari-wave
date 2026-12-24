@@ -15,6 +15,7 @@ For full details, click a specific version.
 - Client `connect()` no longer deafens the bot by default if `record` is enabled.
 - Client `move()` retains the bot's muted and deafened state unless overwritten.
 - Opus audio in Ogg and WebM now plays without FFmpeg, unless volume, bitrate, or channels are changed.
+- Files/buffers in guaranteed formats now play with FFmpeg on Windows and Linux (64-bit).
 - Miscellaneous fixes.
 
 [View pre-release changelog ->](0.9.0.md)

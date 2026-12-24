@@ -41,7 +41,7 @@ def _get_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
     result["Accept-Encoding"] = "identity"
     return result
 
-def _get_size(response: aiohttp.ClientResponse, offset: int) -> int:
+def _get_size(response: aiohttp.ClientResponse, offset: int, live: bool) -> int:
     if response.status == 206:
         match: re.Match[str] | None = CONTENT_RANGE.fullmatch(response.headers.get("Content-Range", ""))
 
@@ -49,6 +49,8 @@ def _get_size(response: aiohttp.ClientResponse, offset: int) -> int:
             return int(match[2])
     elif response.status == 200 and not offset and response.content_length:
         return response.content_length
+    elif response.status == 200 and live and response.content_length is None:
+        return None
 
     error: str = f"Server can't provide this download (status {response.status})"
 
@@ -61,6 +63,10 @@ async def download(
     url: str,
     headers: Mapping[str, str] | None = None,
     renew: Callable[[], Awaitable[tuple[str, Mapping[str, str] | None]]] | None = None,
+    *,
+    start: int = 0,
+    live: bool = False,
+    on_size: Callable[[int], None] | None = None,
 ) -> AsyncIterator[bytes]:
     """
     Download a file in parts, resuming it if the connection drops.
@@ -73,6 +79,12 @@ async def download(
         If provided, the HTTP headers to send.
     renew : Callable[[], Awaitable[tuple[str, Mapping[str, str] | None]]] | None
         If provided, gets a new URL and headers for the same file, in case the server stops accepting this one partway.
+    start : int
+        The position in the file to start from.
+    live : bool
+        If livestreams are allowed. They continue with whatever is live if the connection drops.
+    on_size : Callable[[int], None] | None
+        If provided, called with the size of the file if the download can start from anywhere in it.
 
     Yields
     ------
@@ -89,8 +101,9 @@ async def download(
     headers: dict[str, str] = _get_headers(headers)
 
     failures: int = 0
-    offset: int = 0
+    offset: int = start
     renewed_at: int = 0
+    streaming: bool = False
     resumable: bool = False
     size: int | None = None
 
@@ -98,25 +111,32 @@ async def download(
 
     async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
         while size is None or offset < size:
-            headers["Range"] = f"bytes={offset}-{offset + RANGE_SIZE - 1}"
+            headers["Range"] = f"bytes={offset}-{offset + RANGE_SIZE - 1}" if not streaming else "bytes=0-"
 
             try:
                 async with session.get(url, headers=headers) as response:
                     if resumable and response.status in (429, 500, 502, 503, 504):
                         response.raise_for_status()
 
-                    new_size: int = _get_size(response, offset)
+                    new_size: int | None = _get_size(response, offset if not streaming else 0, live and size is None)
                     if size not in (None, new_size):
                         error: str = "The new link leads to a different file"
                         raise DownloadError(error)
 
                     size = new_size
-                    resumable = response.status == 206
+                    streaming = size is None
+                    resumable = response.status == 206 or streaming
+
+                    if response.status == 206 and on_size:
+                        on_size(size)
 
                     async for chunk in response.content.iter_chunked(CHUNK_SIZE):
                         failures = 0
                         offset += len(chunk)
                         yield chunk
+
+                    if streaming:
+                        return
             except DownloadRefusedError as e:
                 log_exception(e)
 
