@@ -394,3 +394,22 @@ def test_events_find_their_connection(server):
         assert joined.get_connection() is None
 
     asyncio.run(run())
+
+def test_members_of_the_channel(server):
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        members = connection.members
+        assert set(members) == {MEMBER_ID}
+
+        await client._bot.send_state(CHANNEL_ID, user_id=MEMBER_ID + 1)
+        assert set(members) == {MEMBER_ID, MEMBER_ID + 1}
+
+        await client._bot.send_state(None, user_id=MEMBER_ID)
+        await client._bot.send_state(OTHER_CHANNEL_ID, user_id=MEMBER_ID + 1)
+        assert not members
+
+        await client.disconnect(guild_id=GUILD_ID)
+        assert not connection.members
+
+    asyncio.run(run())

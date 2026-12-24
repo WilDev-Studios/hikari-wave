@@ -11,6 +11,7 @@ For full details, click a specific version.
 
 - Bot is deafened by default when not recording.
 - `to_source()` `MemberSpeechEvent` method to automatically convert the event audio into a playable source.
+- `VoiceConnection`.`members` field to view all other members in the connection channel.
 
 [View pre-release changelog ->](0.9.0.md)
 
