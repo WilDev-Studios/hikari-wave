@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 from weakref import WeakKeyDictionary
 import asyncio
+import logging
 import time
 
 from hikariwave.audio.source.base import (
@@ -20,6 +21,7 @@ from hikariwave.event.events.audio import (
     AudioMediaEvent,
     AudioMetadataEvent,
 )
+from hikariwave.internal.dev import log_exception
 
 try:
     from yt_dlp.YoutubeDL import YoutubeDL as YT
@@ -32,9 +34,30 @@ if TYPE_CHECKING:
 __all__ = ("YouTubeAudioSource",)
 
 
+logger: logging.Logger = logging.getLogger("wave.youtube")
+
 MAX_METADATA_LOOKUPS: int = 3
+QUICK_RETRY_DELAY: float = 60.0
 
 _metadata_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+class _Logger:
+    """Passes on the only `yt-dlp` message that users have to act on."""
+
+    warned: bool = False
+
+    def debug(self, message: str) -> None:
+        pass
+
+    def error(self, message: str) -> None:
+        logger.debug(message)
+
+    def warning(self, message: str) -> None:
+        logger.debug(message)
+
+        if "JavaScript runtime" in message and not _Logger.warned:
+            _Logger.warned = True
+            logger.warning("Deno isn't installed, so some YouTube audio can't be played: https://deno.com")
 
 def require_youtube() -> None:
     """Raise a helpful error if the optional YouTube support isn't installed."""
@@ -57,6 +80,7 @@ class YouTubeAudioSource(AudioSource):
         "_name",
         "_volume",
         "_available_at",
+        "_resolved_at",
         "_content",
         "_headers",
         "_media_task",
@@ -131,6 +155,7 @@ class YouTubeAudioSource(AudioSource):
         self._volume: float | str | None = validate_volume(volume) if volume is not None else None
 
         self._available_at: float = 0
+        self._resolved_at: float | None = None
         self._content: str | None = None
         self._duration: float | None = None
         self._headers: dict[str, str] = {}
@@ -148,11 +173,18 @@ class YouTubeAudioSource(AudioSource):
     def __hash__(self) -> int:
         return hash((type(self), self._url))
 
-    async def _extract_media(self) -> None:
-        def extract() -> dict[str, Any]:
+    async def _extract_media(self, quick: bool) -> None:
+        def extract(quick: bool) -> dict[str, Any]:
             with YT({
                 "quiet": True,
-                "no_warnings": True,
+                "logger": _Logger(),
+                "extractor_args": {
+                    "youtube": {
+                        "player_client": [
+                            "visionos",
+                        ],
+                    },
+                } if quick else {},
                 "format": "bestaudio/best",
                 "noplaylist": True,
                 "extract_flat": False,
@@ -164,8 +196,21 @@ class YouTubeAudioSource(AudioSource):
             }) as ydl:
                 return ydl.extract_info(self._url, False)
 
-        info: dict[str, Any] = await asyncio.to_thread(extract)
+        info: dict[str, Any] | None = None
 
+        if quick:
+            try:
+                info = await asyncio.to_thread(extract, True)
+            except Exception as e:
+                log_exception(e)
+
+            if info and (info.get("vcodec", "none") != "none" or info.get("protocol", "https") != "https"):
+                info = None
+
+        if not info:
+            info = await asyncio.to_thread(extract, False)
+
+        self._resolved_at = time.monotonic()
         self._available_at = info.get("available_at") or 0
         self._content = info["url"]
         self._headers = info.get("http_headers", {})
@@ -249,7 +294,10 @@ class YouTubeAudioSource(AudioSource):
 
         content: str = await self.resolve_media(refresh)
 
-        await asyncio.sleep(max(0, self._available_at - time.time()))
+        if (wait := self._available_at - time.time()) > 0:
+            logger.info(f"Waiting {wait:.0f} seconds for YouTube to allow playback")
+            await asyncio.sleep(wait)
+
         return AudioInput(content, self._headers)
 
     async def resolve_media(self, force: bool = False) -> str:
@@ -275,7 +323,9 @@ class YouTubeAudioSource(AudioSource):
             return self.url_media
 
         loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
-        self._media_task = loop.create_task(self._extract_media())
+        quick: bool = self._resolved_at is None or time.monotonic() - self._resolved_at > QUICK_RETRY_DELAY
+
+        self._media_task = loop.create_task(self._extract_media(quick))
         await self._media_task
 
         return self.url_media

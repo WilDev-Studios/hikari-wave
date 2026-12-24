@@ -55,7 +55,7 @@ dependencies = [
 
 [project.optional-dependencies]
 youtube = [
-    "yt-dlp[default]>=2026.2.4",
+    "yt-dlp[default]>=2026.10.21",
 ]
 
 [project.urls]

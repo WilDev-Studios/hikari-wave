@@ -53,7 +53,7 @@ Ensure [FFmpeg](https://ffmpeg.org/download.html) is installed and available in 
 pip install "hikari-wave[youtube]"
 ```
 
-`yt-dlp` also recommends installing [Deno](https://deno.land) for full YouTube support.
+You'll also need [Deno](https://deno.com). Without it, some YouTube audio can't be played.
 
 ## Quick Start
 
