@@ -26,6 +26,9 @@ CONTENT_RANGE: re.Pattern[str] = re.compile(r"bytes (\d+)-\d+/(\d+)")
 class DownloadError(Exception):
     """Raised when a download can't start or continue."""
 
+class DownloadRefusedError(DownloadError):
+    """Raised when the server refuses the link, like when it has expired."""
+
 def _get_size(response: aiohttp.ClientResponse, offset: int) -> int:
     if response.status == 206:
         match: re.Match[str] | None = CONTENT_RANGE.fullmatch(response.headers.get("Content-Range", ""))
@@ -36,6 +39,10 @@ def _get_size(response: aiohttp.ClientResponse, offset: int) -> int:
         return response.content_length
 
     error: str = f"Server can't provide this download (status {response.status})"
+
+    if response.status in (401, 403, 404, 410):
+        raise DownloadRefusedError(error)
+
     raise DownloadError(error)
 
 async def download(url: str, headers: Mapping[str, str] | None = None) -> AsyncIterator[bytes]:

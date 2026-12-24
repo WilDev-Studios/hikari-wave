@@ -1,18 +1,19 @@
 from __future__ import annotations
 
-from hikariwave.internal.constants import Audio
-from hikariwave.internal.dev import log_exception
+from typing import TYPE_CHECKING
+import asyncio
+import contextlib
+import logging
+import os
+
 from hikariwave.audio.passthrough import pass_through
 from hikariwave.audio.source import (
     AudioInput,
     AudioSource,
 )
-from typing import TYPE_CHECKING
-
-import asyncio
-import contextlib
-import logging
-import os
+from hikariwave.internal.constants import Audio
+from hikariwave.internal.dev import log_exception
+from hikariwave.internal.download import DownloadRefusedError
 
 if TYPE_CHECKING:
     from hikariwave.connection import VoiceConnection
@@ -130,8 +131,14 @@ class FFmpegWorker:
                 volume = connection._player._volume
 
             if volume == 1.0 and not source._bitrate:
-                if await pass_through(audio, channels, connection._player._store, generation):
-                    return
+                try:
+                    if await pass_through(audio, channels, connection._player._store, generation):
+                        return
+                except DownloadRefusedError as e:
+                    log_exception(e)
+
+                    if not refresh:
+                        raise RuntimeError(str(e)) from e
 
             args: list[str] = [
                 connection._client._config._encoder._path,

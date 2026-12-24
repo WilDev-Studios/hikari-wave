@@ -14,6 +14,7 @@ from hikariwave.internal.demux import OpusDemuxer, UnsupportedAudio
 from hikariwave.internal.dev import log_exception
 from hikariwave.internal.download import (
     DownloadError,
+    DownloadRefusedError,
     download,
 )
 
@@ -90,6 +91,9 @@ async def pass_through(audio: AudioInput, channels: int, store: FrameStore, gene
                     stored = True
     except (DownloadError, OSError, UnsupportedAudio) as e:
         log_exception(e)
+
+        if not stored and isinstance(e, DownloadRefusedError):
+            raise
 
         if not stored:
             logger.debug(f"Audio has to be converted: {e}")

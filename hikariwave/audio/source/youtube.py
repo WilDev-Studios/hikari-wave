@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+from weakref import WeakKeyDictionary
+import asyncio
+import time
+
 from hikariwave.audio.source.base import (
     AudioInput,
     AudioSource,
@@ -15,10 +20,6 @@ from hikariwave.event.events.audio import (
     AudioMediaEvent,
     AudioMetadataEvent,
 )
-from typing import Any, TYPE_CHECKING
-from weakref import WeakKeyDictionary
-
-import asyncio
 
 try:
     from yt_dlp.YoutubeDL import YoutubeDL as YT
@@ -41,7 +42,7 @@ def require_youtube() -> None:
     if YT is not None:
         return
 
-    error: str = "YouTube support isn't installed. Install it with: pip install hikari-wave[youtube]"
+    error: str = "YouTube support isn't installed. Install it with: pip install \"hikari-wave[youtube]\""
     raise ImportError(error)
 
 class YouTubeAudioSource(AudioSource):
@@ -55,6 +56,7 @@ class YouTubeAudioSource(AudioSource):
         "_duration",
         "_name",
         "_volume",
+        "_available_at",
         "_content",
         "_headers",
         "_media_task",
@@ -128,6 +130,7 @@ class YouTubeAudioSource(AudioSource):
         self._name: str | None = validate_name(name) if name is not None else None
         self._volume: float | str | None = validate_volume(volume) if volume is not None else None
 
+        self._available_at: float = 0
         self._content: str | None = None
         self._duration: float | None = None
         self._headers: dict[str, str] = {}
@@ -163,6 +166,7 @@ class YouTubeAudioSource(AudioSource):
 
         info: dict[str, Any] = await asyncio.to_thread(extract)
 
+        self._available_at = info.get("available_at") or 0
         self._content = info["url"]
         self._headers = info.get("http_headers", {})
 
@@ -243,7 +247,10 @@ class YouTubeAudioSource(AudioSource):
             Where to read the audio from.
         """
 
-        return AudioInput(await self.resolve_media(refresh), self._headers)
+        content: str = await self.resolve_media(refresh)
+
+        await asyncio.sleep(max(0, self._available_at - time.time()))
+        return AudioInput(content, self._headers)
 
     async def resolve_media(self, force: bool = False) -> str:
         """

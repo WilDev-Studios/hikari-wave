@@ -111,6 +111,7 @@ def test_streams_can_follow_each_other():
     opus_to_ogg([b"\x18"] * 5),
     OGG.replace(b"OpusHead\x01\x02", b"OpusHead\x01\x06"),
     OGG.replace(struct.pack("<IhB", 48000, 0, 0), struct.pack("<IhB", 48000, 256, 0)),
+    "missing.ogg",
     "file:missing.ogg",
     "http://127.0.0.1:1/audio.ogg",
 ])

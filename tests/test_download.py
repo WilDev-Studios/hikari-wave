@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
-from aiohttp import web
 from contextlib import aclosing, asynccontextmanager
+import asyncio
+
+from aiohttp import web
+import pytest
+
 from fakes import CHANNEL_ID, GUILD_ID, make_client, until
 from hikariwave.audio.ffmpeg import FFmpegPool
-from hikariwave.audio.source import URLAudioSource
+from hikariwave.audio.source import (
+    AudioInput,
+    AudioSource,
+    URLAudioSource,
+)
 from hikariwave.internal import download as download_module
 from hikariwave.internal.download import DownloadError, download
 from hikariwave.internal.ogg import opus_to_ogg
 
-import asyncio
-import pytest
 
 DATA = bytes(range(256)) * 2000
 
@@ -210,5 +216,35 @@ def test_waiting_does_not_break_the_download(monkeypatch):
                 received.extend(chunk)
 
         assert received == DATA * 10
+
+    asyncio.run(run())
+
+@pytest.mark.parametrize("refused,expected", [
+    (1, ["AudioBeginEvent", "AudioEndEvent"]),
+    (2, ["AudioErrorEvent"]),
+])
+def test_refused_link_is_replaced(server, refused, expected):
+    class RefreshingSource(AudioSource):
+        async def resolve(self, *, refresh=False):
+            files.refreshed.append(refresh)
+            files.status = 403 if len(files.refreshed) <= refused else None
+            return AudioInput(files.url)
+
+    files = FileServer(opus_to_ogg([b"\xFC"] * 10))
+    files.refreshed = []
+
+    async def run():
+        client = await make_client()
+        client._ffmpeg = FFmpegPool(1, 1)
+        client._config._encoder._path = "missing-ffmpeg"
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+
+        async with files.run():
+            await connection.player.play(RefreshingSource())
+            await until(connection.player._player_task.done)
+
+        assert [name for name in client._bot.names() if name.startswith("Audio")] == expected
+        assert files.refreshed == [False, True]
+        await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())

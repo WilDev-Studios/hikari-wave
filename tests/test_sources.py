@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from hikariwave.audio.source import URLAudioSource, YouTubeAudioSource
-from hikariwave.audio.source import youtube as youtube_module
-from hikariwave.utils.youtube import YouTube, YouTubeSearchResult
-
 import asyncio
 import pytest
 import threading
 import time
+
+from hikariwave.audio.source import URLAudioSource, YouTubeAudioSource
+from hikariwave.audio.source import youtube as youtube_module
+from hikariwave.utils.youtube import YouTube, YouTubeSearchResult
 
 
 class FakeYouTube:
@@ -124,3 +124,14 @@ def test_youtube_is_only_contacted_when_needed():
     metadata = asyncio.run(source.resolve_metadata())
     assert FakeYouTube.lookups == 1
     assert metadata["title"] == "https://youtu.be/a"
+
+def test_youtube_link_is_used_once_available(monkeypatch):
+    available_at = time.time() + 0.3
+    extract_info = FakeYouTube.extract_info
+    monkeypatch.setattr(FakeYouTube, "extract_info", lambda *args: {
+        **extract_info(*args), "available_at": available_at,
+    })
+
+    audio = asyncio.run(YouTubeAudioSource("https://youtu.be/a").resolve())
+    assert audio.content == "https://media"
+    assert time.time() >= available_at
