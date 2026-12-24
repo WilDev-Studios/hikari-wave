@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from hikariwave.audio.source import URLAudioSource, YouTubeAudioSource
-from hikariwave.audio.source import youtube as youtube_module
-from hikariwave.utils.youtube import YouTube, YouTubeSearchResult
-
 import asyncio
 import pytest
 import threading
 import time
+
+from hikariwave.audio.source import URLAudioSource, YouTubeAudioSource
+from hikariwave.audio.source import youtube as youtube_module
+from hikariwave.utils.youtube import YouTube, YouTubeSearchResult
 
 
 class FakeYouTube:
@@ -18,8 +18,8 @@ class FakeYouTube:
     most = 0
     lock = threading.Lock()
 
-    def __init__(self, _) -> None:
-        pass
+    def __init__(self, options) -> None:
+        self.quick = bool(options.get("extractor_args"))
 
     def __enter__(self):
         return self
@@ -124,3 +124,67 @@ def test_youtube_is_only_contacted_when_needed():
     metadata = asyncio.run(source.resolve_metadata())
     assert FakeYouTube.lookups == 1
     assert metadata["title"] == "https://youtu.be/a"
+
+def test_youtube_link_is_used_once_available(monkeypatch):
+    available_at = time.time() + 0.3
+    extract_info = FakeYouTube.extract_info
+    monkeypatch.setattr(FakeYouTube, "extract_info", lambda *args: {
+        **extract_info(*args), "available_at": available_at,
+    })
+
+    audio = asyncio.run(YouTubeAudioSource("https://youtu.be/a").resolve())
+    assert audio.content == "https://media"
+    assert time.time() >= available_at
+
+@pytest.mark.parametrize("quick,expected", [
+    ({"url": "quick"}, "quick"),
+    ({"url": "quick", "vcodec": "none", "protocol": "https"}, "quick"),
+    ({"url": "video", "vcodec": "avc1"}, "slow"),
+    ({"url": "playlist", "vcodec": "none", "protocol": "m3u8_native"}, "slow"),
+    (RuntimeError("unavailable"), "slow"),
+])
+def test_youtube_is_asked_the_quick_way_first(monkeypatch, quick, expected):
+    lookups = []
+
+    def extract_info(self, url, _):
+        lookups.append(self.quick)
+
+        if not self.quick:
+            return {"url": "slow"}
+
+        if isinstance(quick, Exception):
+            raise quick
+
+        return quick
+
+    monkeypatch.setattr(FakeYouTube, "extract_info", extract_info)
+
+    async def run():
+        source = YouTubeAudioSource("https://youtu.be/a")
+        assert (await source.resolve()).content == expected
+        assert lookups == ([True] if expected == "quick" else [True, False])
+
+        # Refused right away
+        lookups.clear()
+        assert (await source.resolve(refresh=True)).content == "slow"
+        assert lookups == [False]
+
+        # Expired much later
+        lookups.clear()
+        source._resolved_at -= 3600
+        assert (await source.resolve(refresh=True)).content == expected
+        assert lookups[0]
+
+    asyncio.run(run())
+
+
+def test_missing_deno_is_logged_once(caplog, monkeypatch):
+    monkeypatch.setattr(youtube_module._Logger, "warned", False)
+
+    for _ in range(2):
+        youtube_module._Logger().warning("No supported JavaScript runtime could be found.")
+        youtube_module._Logger().warning("Something else")
+
+    warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "Deno" in warnings[0].message

@@ -14,6 +14,7 @@ For full details, click a specific version.
 - `VoiceConnection`.`members` field is a live view of other members in the channel.
 - Client `connect()` no longer deafens the bot by default if `record` is enabled.
 - Client `move()` retains the bot's muted and deafened state unless overwritten.
+- Opus audio in Ogg and WebM now plays without FFmpeg, unless volume, bitrate, or channels are changed.
 - Miscellaneous fixes.
 
 [View pre-release changelog ->](0.9.0.md)

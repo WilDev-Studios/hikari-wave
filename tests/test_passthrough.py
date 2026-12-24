@@ -43,7 +43,7 @@ class FakeStore:
 
 def play(content, *, channels=2, store=None):
     store = store or FakeStore()
-    handled = asyncio.run(pass_through(AudioInput(content), channels, store, 0))
+    handled = asyncio.run(pass_through(AudioInput(content), None, channels, store, 0))
     return handled, store.frames
 
 
@@ -112,7 +112,8 @@ def test_streams_can_follow_each_other():
     OGG.replace(b"OpusHead\x01\x02", b"OpusHead\x01\x06"),
     OGG.replace(struct.pack("<IhB", 48000, 0, 0), struct.pack("<IhB", 48000, 256, 0)),
     "missing.ogg",
-    "https://example.com/audio.ogg",
+    "file:missing.ogg",
+    "http://127.0.0.1:1/audio.ogg",
 ])
 def test_other_audio_is_left_for_ffmpeg(content):
     assert play(content) == (False, [])
