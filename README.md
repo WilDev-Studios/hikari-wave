@@ -98,7 +98,7 @@ That's it.
 
 ## Supported Formats
 
-MP3, AAC, M4A (AAC), FLAC, WAV, Ogg (Opus/Vorbis), and WebM (Opus/Vorbis).
+MP3, AAC-LC (including M2A), FLAC, WAV, Ogg (Opus/Vorbis), and WebM (Opus/Vorbis).
 
 Other formats may work through FFmpeg, but aren't guaranteed and may stop working in any release.
 
