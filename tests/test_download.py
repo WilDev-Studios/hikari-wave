@@ -248,3 +248,57 @@ def test_refused_link_is_replaced(server, refused, expected):
         await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
+
+@pytest.mark.parametrize("errors,size,expected", [
+    ([403], len(DATA), len(DATA)),
+    ([403, 403], len(DATA), 200_000),
+    ([403], len(DATA) - 1, 200_000),
+])
+def test_link_refused_partway_is_replaced(errors, size, expected):
+    async def run():
+        first, second = FileServer(errors=[403] * 10), FileServer(DATA[:size])
+        second.status = 403 if len(errors) > 1 else None
+        received = bytearray()
+
+        async def renew():
+            return second.url, {"User-Agent": "new"}
+
+        async with first.run(), second.run():
+            try:
+                async for chunk in download(first.url, None, renew):
+                    received.extend(chunk)
+            except DownloadError:
+                pass
+
+        assert received == DATA[:expected]
+        assert second.requests[0]["Range"] == "bytes=200000-399999"
+        assert second.requests[0]["User-Agent"] == "new"
+
+    asyncio.run(run())
+
+
+def test_song_continues_with_a_new_link(server):
+    class RefreshingSource(AudioSource):
+        async def resolve(self, *, refresh=False):
+            return AudioInput(second.url if refresh else first.url)
+
+    packets = [b"\xFC" + bytes([number]) * 50 for number in range(25)] * 200
+    first, second = FileServer(opus_to_ogg(packets), errors=[403] * 10), FileServer(opus_to_ogg(packets))
+
+    async def run():
+        client = await make_client()
+        client._ffmpeg = FFmpegPool(1, 1)
+        client._config._encoder._path = "missing-ffmpeg"
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+
+        async with first.run(), second.run():
+            await connection.player.play(RefreshingSource())
+            await until(lambda: "AudioBeginEvent" in client._bot.names())
+            await until(lambda: not connection.player._encoders)
+            assert connection.player._store._live_buffer.qsize() + connection.player._frames >= 4999
+            assert second.requests
+            await connection.player.stop()
+
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())

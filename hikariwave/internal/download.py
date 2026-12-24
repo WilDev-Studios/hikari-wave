@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+)
 import aiohttp
 import asyncio
 import logging
@@ -29,6 +34,13 @@ class DownloadError(Exception):
 class DownloadRefusedError(DownloadError):
     """Raised when the server refuses the link, like when it has expired."""
 
+def _get_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
+    result: dict[str, str] = {
+        key: value for key, value in (headers or {}).items() if key.lower() not in ("accept-encoding", "range")
+    }
+    result["Accept-Encoding"] = "identity"
+    return result
+
 def _get_size(response: aiohttp.ClientResponse, offset: int) -> int:
     if response.status == 206:
         match: re.Match[str] | None = CONTENT_RANGE.fullmatch(response.headers.get("Content-Range", ""))
@@ -45,7 +57,11 @@ def _get_size(response: aiohttp.ClientResponse, offset: int) -> int:
 
     raise DownloadError(error)
 
-async def download(url: str, headers: Mapping[str, str] | None = None) -> AsyncIterator[bytes]:
+async def download(
+    url: str,
+    headers: Mapping[str, str] | None = None,
+    renew: Callable[[], Awaitable[tuple[str, Mapping[str, str] | None]]] | None = None,
+) -> AsyncIterator[bytes]:
     """
     Download a file in parts, resuming it if the connection drops.
 
@@ -55,6 +71,8 @@ async def download(url: str, headers: Mapping[str, str] | None = None) -> AsyncI
         The URL to download.
     headers : Mapping[str, str] | None
         If provided, the HTTP headers to send.
+    renew : Callable[[], Awaitable[tuple[str, Mapping[str, str] | None]]] | None
+        If provided, gets a new URL and headers for the same file, in case the server stops accepting this one partway.
 
     Yields
     ------
@@ -68,13 +86,11 @@ async def download(url: str, headers: Mapping[str, str] | None = None) -> AsyncI
         - If the connection drops and the download can't be resumed.
     """
 
-    headers: dict[str, str] = {
-        key: value for key, value in (headers or {}).items() if key.lower() not in ("accept-encoding", "range")
-    }
-    headers["Accept-Encoding"] = "identity"
+    headers: dict[str, str] = _get_headers(headers)
 
     failures: int = 0
     offset: int = 0
+    renewed_at: int = 0
     resumable: bool = False
     size: int | None = None
 
@@ -89,13 +105,34 @@ async def download(url: str, headers: Mapping[str, str] | None = None) -> AsyncI
                     if resumable and response.status in (429, 500, 502, 503, 504):
                         response.raise_for_status()
 
-                    size = _get_size(response, offset)
+                    new_size: int = _get_size(response, offset)
+                    if size not in (None, new_size):
+                        error: str = "The new link leads to a different file"
+                        raise DownloadError(error)
+
+                    size = new_size
                     resumable = response.status == 206
 
                     async for chunk in response.content.iter_chunked(CHUNK_SIZE):
                         failures = 0
                         offset += len(chunk)
                         yield chunk
+            except DownloadRefusedError as e:
+                log_exception(e)
+
+                if not renew or offset == renewed_at:
+                    raise
+
+                logger.debug(f"Link refused; continuing with a new one at {offset} of {size} bytes")
+                renewed_at = offset
+
+                try:
+                    url, new_headers = await renew()
+                except Exception as error:
+                    message: str = f"Couldn't get a new link ({type(error).__name__})"
+                    raise DownloadError(message) from error
+
+                headers = _get_headers(new_headers)
             except (aiohttp.ClientError, TimeoutError) as e:
                 log_exception(e)
                 failures += 1

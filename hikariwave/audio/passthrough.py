@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections.abc import (
     AsyncIterator,
+    Awaitable,
+    Callable,
     Mapping,
 )
 from contextlib import aclosing
@@ -30,9 +32,11 @@ logger: logging.Logger = logging.getLogger("wave.passthrough")
 CHUNK_SIZE: int = 65536
 
 async def _read(
-    content: bytearray | bytes | memoryview | str,
-    headers: Mapping[str, str] | None,
+    audio: AudioInput,
+    refresh: Callable[[], Awaitable[AudioInput]]
 ) -> AsyncIterator[bytes]:
+    content: bytearray | bytes | memoryview | str = audio.content
+
     if not isinstance(content, str):
         for start in range(0, len(content), CHUNK_SIZE):
             yield content[start:start + CHUNK_SIZE]
@@ -41,7 +45,11 @@ async def _read(
         return
 
     if content.startswith(("http://", "https://")):
-        async with aclosing(download(content, headers)) as chunks:
+        async def renew() -> tuple[str, Mapping[str, str] | None]:
+            new: AudioInput = await refresh()
+            return new.content, new.headers
+
+        async with aclosing(download(content, audio.headers, renew)) as chunks:
             async for chunk in chunks:
                 yield chunk
 
@@ -51,7 +59,13 @@ async def _read(
         while chunk := await file.read(CHUNK_SIZE):
             yield chunk
 
-async def pass_through(audio: AudioInput, channels: int, store: FrameStore, generation: int) -> bool:
+async def pass_through(
+    audio: AudioInput,
+    refresh: Callable[[], Awaitable[AudioInput]],
+    channels: int,
+    store: FrameStore,
+    generation: int,
+) -> bool:
     """
     Store the audio as it is, if it's Opus that Discord can play.
 
@@ -59,6 +73,8 @@ async def pass_through(audio: AudioInput, channels: int, store: FrameStore, gene
     ----------
     audio : AudioInput
         Where to read the audio from.
+    refresh : Callable[[], Awaitable[AudioInput]]
+        Finds the audio again, in case its link stops working partway.
     channels : int
         The amount of channels to play with.
     store : FrameStore
@@ -76,7 +92,7 @@ async def pass_through(audio: AudioInput, channels: int, store: FrameStore, gene
     stored: bool = False
 
     try:
-        async with aclosing(_read(audio.content, audio.headers)) as chunks:
+        async with aclosing(_read(audio, refresh)) as chunks:
             async for chunk in chunks:
                 packets: list[bytes] = demuxer.feed(chunk)
 

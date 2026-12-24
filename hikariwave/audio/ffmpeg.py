@@ -132,7 +132,13 @@ class FFmpegWorker:
 
             if volume == 1.0 and not source._bitrate:
                 try:
-                    if await pass_through(audio, channels, connection._player._store, generation):
+                    if await pass_through(
+                        audio,
+                        lambda: source.resolve(refresh=True),
+                        channels,
+                        connection._player._store,
+                        generation,
+                    ):
                         return
                 except DownloadRefusedError as e:
                     log_exception(e)

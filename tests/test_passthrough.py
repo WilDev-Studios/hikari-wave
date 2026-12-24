@@ -43,7 +43,7 @@ class FakeStore:
 
 def play(content, *, channels=2, store=None):
     store = store or FakeStore()
-    handled = asyncio.run(pass_through(AudioInput(content), channels, store, 0))
+    handled = asyncio.run(pass_through(AudioInput(content), None, channels, store, 0))
     return handled, store.frames
 
 
