@@ -379,3 +379,18 @@ def test_only_deafened_when_not_recording(server, record, deaf, expected):
         await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
+
+def test_events_find_their_connection(server):
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+
+        joined = client._bot.events[-1]
+        assert joined.get_connection() is connection
+        assert joined.app is client._bot
+        assert "_client" not in repr(joined)
+
+        await client.disconnect(guild_id=GUILD_ID)
+        assert joined.get_connection() is None
+
+    asyncio.run(run())

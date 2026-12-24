@@ -139,7 +139,7 @@ class VoiceClient:
         self._connectionsr: dict[ChannelID, GuildID] = {}
         self._connecting:   dict[GuildID, tuple[ChannelID, asyncio.Task[VoiceConnection]]] = {}
 
-        self._event_factory: EventFactory = EventFactory(self._bot)
+        self._event_factory: EventFactory = EventFactory(self)
         self._ffmpeg: FFmpegPool = FFmpegPool(self._config._encoder._max_core, self._config._encoder._max_total)
         self._tasks: TaskManager = TaskManager()
 
