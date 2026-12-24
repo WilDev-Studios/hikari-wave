@@ -49,7 +49,7 @@ class FakeStore:
 
 def convert(content, *, bitrate="96k", channels=2, volume=1.0, store=None):
     store = store or FakeStore()
-    handled = asyncio.run(transcode(AudioInput(content), bitrate, channels, volume, store, 0))
+    handled = asyncio.run(transcode(AudioInput(content), None, bitrate, channels, volume, store, 0))
     return handled, store.frames
 
 
@@ -98,7 +98,7 @@ def test_volume_in_decibels(first, second):
     assert convert(make_wav(), volume=0.25) != convert(make_wav(), volume=second)
 
 
-@pytest.mark.parametrize("content", [b"", b"not audio" * 100, "missing.wav", "https://example.com/audio.mp3"])
+@pytest.mark.parametrize("content", [b"", b"not audio" * 100, "missing.wav", "http://127.0.0.1:1/audio.mp3"])
 def test_other_audio_is_left_for_ffmpeg(content):
     assert convert(content) == (False, [])
 
