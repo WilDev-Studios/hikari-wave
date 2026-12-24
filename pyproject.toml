@@ -45,6 +45,7 @@ keywords = [
 ]
 dependencies = [
     "aiofiles>=25.1.0,<26",
+    "aiohttp>=3.9,<4",
     "cryptography>=46.0.3,<52",
     "davey>=0.2.1,<0.3",
     "hikari>=2.5,<3",
