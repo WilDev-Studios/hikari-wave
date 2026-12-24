@@ -188,3 +188,29 @@ def test_missing_deno_is_logged_once(caplog, monkeypatch):
     warnings = [record for record in caplog.records if record.levelname == "WARNING"]
     assert len(warnings) == 1
     assert "Deno" in warnings[0].message
+
+@pytest.mark.parametrize("available,expected", [
+    (["opus", "aac", "surround"], "opus"),
+    (["aac", "surround"], "aac"),
+    (["surround"], "surround"),
+    (["dubbed opus", "aac"], "aac"),
+])
+def test_stereo_opus_is_preferred(available, expected):
+    yt_dlp = pytest.importorskip("yt_dlp")
+
+    formats = {
+        "opus": {"acodec": "opus", "audio_channels": 2, "abr": 140},
+        "aac": {"acodec": "mp4a.40.2", "audio_channels": 2, "abr": 256},
+        "surround": {"acodec": "ec-3", "audio_channels": 6, "abr": 384},
+        "dubbed opus": {"acodec": "opus", "audio_channels": 2, "abr": 140, "language_preference": -1},
+    }
+
+    with yt_dlp.YoutubeDL({"quiet": True, **youtube_module.FORMAT_OPTIONS}) as ydl:
+        info = ydl.process_ie_result({
+            "id": "id", "title": "title", "extractor": "test", "extractor_key": "Test", "formats": [
+                {"language_preference": 10, **formats[name], "format_id": name, "url": f"https://media/{name}", "vcodec": "none"}
+                for name in available
+            ],
+        }, download=False)
+
+    assert info["url"] == f"https://media/{expected}"

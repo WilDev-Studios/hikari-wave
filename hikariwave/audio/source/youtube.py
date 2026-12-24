@@ -36,6 +36,10 @@ __all__ = ("YouTubeAudioSource",)
 
 logger: logging.Logger = logging.getLogger("wave.youtube")
 
+FORMAT_OPTIONS: dict[str, Any] = {
+    "format": "bestaudio/best",
+    "format_sort": ["lang", "channels:2", "acodec:opus"],
+}
 MAX_METADATA_LOOKUPS: int = 3
 QUICK_RETRY_DELAY: float = 60.0
 
@@ -185,7 +189,7 @@ class YouTubeAudioSource(AudioSource):
                         ],
                     },
                 } if quick else {},
-                "format": "bestaudio/best",
+                **FORMAT_OPTIONS,
                 "noplaylist": True,
                 "extract_flat": False,
                 "retries": 3,
