@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import (
+    AsyncIterator,
+    Mapping,
+)
+from contextlib import aclosing
 from typing import TYPE_CHECKING
 import aiofiles
 import asyncio
@@ -8,6 +12,10 @@ import logging
 
 from hikariwave.internal.demux import OpusDemuxer, UnsupportedAudio
 from hikariwave.internal.dev import log_exception
+from hikariwave.internal.download import (
+    DownloadError,
+    download,
+)
 
 if TYPE_CHECKING:
     from hikariwave.audio.source import AudioInput
@@ -20,11 +28,21 @@ logger: logging.Logger = logging.getLogger("wave.passthrough")
 
 CHUNK_SIZE: int = 65536
 
-async def _read(content: bytearray | bytes | memoryview | str) -> AsyncIterator[bytes]:
+async def _read(
+    content: bytearray | bytes | memoryview | str,
+    headers: Mapping[str, str] | None,
+) -> AsyncIterator[bytes]:
     if not isinstance(content, str):
         for start in range(0, len(content), CHUNK_SIZE):
             yield content[start:start + CHUNK_SIZE]
             await asyncio.sleep(0)
+
+        return
+
+    if content.startswith(("http://", "https://")):
+        async with aclosing(download(content, headers)) as chunks:
+            async for chunk in chunks:
+                yield chunk
 
         return
 
@@ -53,26 +71,24 @@ async def pass_through(audio: AudioInput, channels: int, store: FrameStore, gene
         If the audio was handled. If not, nothing was stored and it has to be converted instead.
     """
 
-    if isinstance(audio.content, str) and "://" in audio.content:
-        return False
-
     demuxer: OpusDemuxer = OpusDemuxer()
     stored: bool = False
 
     try:
-        async for chunk in _read(audio.content):
-            packets: list[bytes] = demuxer.feed(chunk)
+        async with aclosing(_read(audio.content, audio.headers)) as chunks:
+            async for chunk in chunks:
+                packets: list[bytes] = demuxer.feed(chunk)
 
-            if demuxer.channels and demuxer.channels > channels:
-                error: str = "Stereo audio has to be converted to mono"
-                raise UnsupportedAudio(error)
+                if demuxer.channels and demuxer.channels > channels:
+                    error: str = "Stereo audio has to be converted to mono"
+                    raise UnsupportedAudio(error)
 
-            for packet in packets:
-                if not await store.store_frame(packet, generation):
-                    return True
+                for packet in packets:
+                    if not await store.store_frame(packet, generation):
+                        return True
 
-                stored = True
-    except (OSError, UnsupportedAudio) as e:
+                    stored = True
+    except (DownloadError, OSError, UnsupportedAudio) as e:
         log_exception(e)
 
         if not stored:
