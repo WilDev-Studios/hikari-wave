@@ -362,6 +362,7 @@ def test_unknown_guilds_and_channels(server):
     (True, None, False),
     (False, False, False),
 ])
+@pytest.mark.filterwarnings("ignore:Voice client set to record:RuntimeWarning")
 def test_only_deafened_when_not_recording(server, record, deaf, expected):
     async def run():
         client = await make_client()
