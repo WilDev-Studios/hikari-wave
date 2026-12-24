@@ -9,11 +9,16 @@ For full details, click a specific version.
 
 ## 0.9.0 (UNRELEASED)
 
-- Bot is deafened by default when not recording.
-- `to_source()` `MemberSpeechEvent` method to automatically convert the event audio into a playable source.
-- `VoiceConnection`.`members` field to view all other members in the connection channel.
+- All events now have `get_connection()` access the relevant connection, if any.
+- `MemberSpeechEvent` exposes `to_source()` which converts the audio to a playable source.
+- `VoiceConnection`.`members` field is a live view of other members in the channel.
+- Client `connect()` no longer deafens the bot by default if `record` is enabled.
+- Client `move()` retains the bot's muted and deafened state unless overwritten.
+- Miscellaneous fixes.
 
 [View pre-release changelog ->](0.9.0.md)
+
+!!! warning "Contains breaking changes"
 
 ## 0.8.0 (December 23rd, 2026)
 
