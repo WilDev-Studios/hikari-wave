@@ -71,7 +71,7 @@ class AudioPlayer:
 
     __slots__ = (
         "_connection", "_store",
-        "_current", "_nonce", "_sequence", "_timestamp", "_frames",
+        "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_priority",
         "_state", "_player_task",
         "_queue", "_history", "_encoders", "_error",
@@ -100,6 +100,7 @@ class AudioPlayer:
         self._sequence: int = 0
         self._timestamp: int = 0
         self._frames: int = 0
+        self._last_sent: float | None = None
 
         self._volume: float | int | str | None = None
         self._priority: bool = False
@@ -139,6 +140,13 @@ class AudioPlayer:
             self._timestamp,
             self._connection._ssrc,
         )
+
+    def __invalid_reason(self) -> ResultReason:
+        return {
+            AudioPlaybackState.IDLE: ResultReason.NO_TRACK,
+            AudioPlaybackState.PAUSED: ResultReason.PAUSED,
+            AudioPlaybackState.PLAYING: ResultReason.PLAYING,
+        }.get(self._state, ResultReason.INVALID)
 
     async def __player(self, origin: AudioOrigin) -> bool:
         await self._connection._client._ffmpeg.submit(self._current, self._connection)
@@ -275,6 +283,8 @@ class AudioPlayer:
         return sys.maxsize if limit is None else max(0, limit - len(self._queue))
 
     async def __send_opus(self, opus: bytes) -> None:
+        self.__skip_gap()
+
         encrypted: bytes | None = self._connection._gateway._dave.encrypt_opus(opus)
         if encrypted is None:
             self._timestamp = (self._timestamp + Audio.SAMPLES_PER_FRAME) & Audio.BIT_32U
@@ -297,6 +307,17 @@ class AudioPlayer:
         for _ in range(5):
             await self.__send_opus(b"\xF8\xFF\xFE")
             await asyncio.sleep(Audio.FRAME_LENGTH / 1000)
+
+    def __skip_gap(self) -> None:
+        now: float = time.perf_counter()
+
+        if self._last_sent is not None:
+            missed: int = int((now - self._last_sent) * 1000 / Audio.FRAME_LENGTH) - 1
+
+            if missed >= 3:
+                self._timestamp = (self._timestamp + missed * Audio.SAMPLES_PER_FRAME) & Audio.BIT_32U
+
+        self._last_sent = now
 
     async def add_queue(
         self,
@@ -475,7 +496,7 @@ class AudioPlayer:
 
         async with self._lock:
             if self._state not in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
-                return Result.failed(ResultReason.INVALID)
+                return Result.failed(self.__invalid_reason())
 
             self._state = AudioPlaybackState.STOPPING
             self._event_pause.set()
@@ -494,7 +515,7 @@ class AudioPlayer:
 
         async with self._lock:
             if self._state != AudioPlaybackState.PLAYING:
-                return Result.failed(ResultReason.INVALID)
+                return Result.failed(self.__invalid_reason())
 
             self._state = AudioPlaybackState.PAUSED
             self._event_pause.clear()
@@ -667,7 +688,7 @@ class AudioPlayer:
 
         async with self._lock:
             if self._state != AudioPlaybackState.PAUSED:
-                return Result.failed(ResultReason.INVALID)
+                return Result.failed(self.__invalid_reason())
 
             await self._connection._gateway.set_speaking(True, self._priority)
 
@@ -679,7 +700,7 @@ class AudioPlayer:
     def set_priority(
         self,
         priority: bool,
-    ) -> Result:
+    ) -> None:
         """
         Set the priority speaking status of the audio.
 
@@ -687,11 +708,6 @@ class AudioPlayer:
         ----------
         priority : bool
             The priority speaking status.
-
-        Returns
-        -------
-        Result
-            The operation's return result.
 
         Raises
         ------
@@ -705,12 +721,10 @@ class AudioPlayer:
 
         self._priority = priority
 
-        return Result.succeeded()
-
     def set_volume(
         self,
         volume: float | int | str | None = None,
-    ) -> Result:
+    ) -> None:
         """
         Set the volume of the player.
 
@@ -718,11 +732,6 @@ class AudioPlayer:
         ----------
         volume : float | int | str | None
             The volume of the player. `None` uses the bounded connection's volume.
-
-        Returns
-        -------
-        Result
-            The operation's return result.
 
         Raises
         ------
@@ -740,8 +749,6 @@ class AudioPlayer:
         else:
             error: str = "Provided volume must be `float`, `int`, `str`, or `None`"
             raise TypeError(error)
-
-        return Result.succeeded()
 
     async def shuffle(self) -> Result:
         """

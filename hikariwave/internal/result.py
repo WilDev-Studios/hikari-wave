@@ -22,9 +22,9 @@ class ResultReason(IntEnum):
     NOT_FOUND     = 4
     """The requested object could not be found."""
     PAUSED        = 5
-    """The player is not currently playing."""
+    """The player is already paused."""
     PLAYING       = 6
-    """The player is currently playing."""
+    """The player is already playing."""
     FULL_QUEUE    = 7
     """The audio queue has no more space."""
 
@@ -40,6 +40,9 @@ class Result:
     """If the method succeeded."""
     reason: ResultReason | None
     """The reason for a failed state, if failed."""
+
+    def __bool__(self) -> bool:
+        return self.success
 
     @staticmethod
     def failed(reason: ResultReason) -> Result:

@@ -9,11 +9,11 @@ For full details, click a specific version.
 
 ## 0.8.0 (In Progress)
 
-### 0.8.0a1 (Staging)
+### 0.8.0a1 (December 23rd, 2026)
 
 - Dropped `Python` `3.10`, added `3.15`.
 - Additional `E2EE/DAVE Protocol Required` voice close code.
-- Recorded audio, via `MemberSpeechEvent` is accessible via the `ogg` property (and can be played as-is), or raw `opus`.
+- Recorded audio, via `MemberSpeechEvent` is accessible via the `ogg` property (and can be played as-is), or raw `opus`, as well as new `duration` property.
 - New media/metadata discovery system (new events, parameters, etc.).
 - `utils`.`YouTube` officially integrated with library; no longer experimental.
 - `AudioPlayer`.`queue` now returns `Sequence[QueuedAudio]` rather than `list[AudioSource]`.
@@ -24,6 +24,8 @@ For full details, click a specific version.
 - YouTube support is now optional. Install with `pip install "hikari-wave[youtube]"`.
 - YouTube metadata is no longer automatically resolved upon source initialization.
 - Custom audio sources are now supported.
+- Failed results are now falsy.
+- Player `set_priority/volume()` methods no longer return `Result`.
 - Miscellaneous fixes and changes.
 
 [View pre-release changelog ->](0.8.0a1.md)
