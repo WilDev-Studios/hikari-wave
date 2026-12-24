@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.dev import log_exception
+from hikariwave.audio.passthrough import pass_through
 from hikariwave.audio.source import (
     AudioInput,
     AudioSource,
@@ -127,6 +128,10 @@ class FFmpegWorker:
                 volume = source._volume
             elif connection._player._volume is not None:
                 volume = connection._player._volume
+
+            if volume == 1.0 and not source._bitrate:
+                if await pass_through(audio, channels, connection._player._store, generation):
+                    return
 
             args: list[str] = [
                 connection._client._config._encoder._path,

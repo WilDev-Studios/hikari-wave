@@ -291,6 +291,7 @@ class Config:
         ----------
         bitrate : str
             If provided, the playback bitrate of all audio in KB/s.
+            Audio that is already Opus keeps its own bitrate.
         buffer : BufferConfig
             If provided, the frame storage buffer configuration.
         channels : int
