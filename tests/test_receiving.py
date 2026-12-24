@@ -55,6 +55,11 @@ def test_speech_is_recorded(server):
         assert bot.events[-1].opus == [b"frame1", b"frame2", b"frame3"]
         assert bot.events[-1].ogg == opus_to_ogg(bot.events[-1].opus)
         assert bot.events[-1].duration == 0.06
+
+        source = bot.events[-1].to_source()
+        assert source.duration == 0.06
+        assert (await source.resolve()).content == bot.events[-1].ogg
+
         assert all(event.channel_id == CHANNEL_ID and event.member.id == MEMBER_ID for event in bot.events)
 
     with_receiver(test)

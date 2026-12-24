@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import (
+    Callable,
+    Mapping,
+)
 from enum import IntEnum
 from hikariwave.audio.player import AudioPlayer
 from hikariwave.config import Config
@@ -28,6 +31,7 @@ from hikariwave.networking.gateway import (
     VoiceGateway,
 )
 from hikariwave.networking.server import VoiceServer
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import asyncio
@@ -36,6 +40,7 @@ import logging
 
 if TYPE_CHECKING:
     from hikariwave.client import VoiceClient
+    from hikariwave.impl.cache import VoiceChannelMetadata
 
 __all__ = ("VoiceConnection",)
 
@@ -346,6 +351,13 @@ class VoiceConnection:
     def latency(self) -> float | None:
         """The heartbeat latency of the voice gateway connection, if connected."""
         return self._gateway._latency
+
+    @property
+    def members(self) -> Mapping[hikari.Snowflake, hikari.Member]:
+        """A live view of all other members in the voice channel, by their IDs."""
+
+        metadata: VoiceChannelMetadata | None = self._client._cache.get_channel_metadata(self._channel_id)
+        return MappingProxyType(metadata.members if metadata else {})
 
     @property
     def player(self) -> AudioPlayer:

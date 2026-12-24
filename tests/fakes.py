@@ -209,9 +209,9 @@ class FakeBot(hikari.GatewayBot):
         await asyncio.sleep(0)
         return SimpleNamespace(endpoint="wss://first", token="token", state=make_state(BOT_ID, CHANNEL_ID))
 
-    async def send_state(self, channel_id) -> None:
+    async def send_state(self, channel_id, *, user_id=BOT_ID) -> None:
         await self.fire(hikari.VoiceStateUpdateEvent, SimpleNamespace(
-            guild_id=GUILD_ID, old_state=None, state=make_state(BOT_ID, channel_id),
+            guild_id=GUILD_ID, old_state=None, state=make_state(user_id, channel_id),
         ))
 
     async def send_server(self, endpoint) -> None:
