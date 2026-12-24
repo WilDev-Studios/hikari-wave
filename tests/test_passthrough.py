@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fakes import CHANNEL_ID, GUILD_ID, make_client, until
+from hikariwave.audio import transcode
 from hikariwave.audio.ffmpeg import FFmpegPool
 from hikariwave.audio.passthrough import pass_through
 from hikariwave.audio.source import AudioInput, BufferAudioSource
@@ -141,7 +142,9 @@ def test_stops_when_the_audio_is_replaced():
     ({"bitrate": "64k"}, ["AudioErrorEvent"]),
     ({"channels": 1}, ["AudioErrorEvent"]),
 ])
-def test_ffmpeg_is_only_used_when_needed(server, settings, expected):
+def test_ffmpeg_is_only_used_when_needed(server, monkeypatch, settings, expected):
+    monkeypatch.setattr(transcode, "Encoder", None)
+
     async def run():
         client = await make_client()
         client._ffmpeg = FFmpegPool(1, 1)

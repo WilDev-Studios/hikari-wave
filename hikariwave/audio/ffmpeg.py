@@ -11,6 +11,7 @@ from hikariwave.audio.source import (
     AudioInput,
     AudioSource,
 )
+from hikariwave.audio.transcode import transcode
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.dev import log_exception
 from hikariwave.internal.download import DownloadRefusedError
@@ -145,6 +146,16 @@ class FFmpegWorker:
 
                     if not refresh:
                         raise RuntimeError(str(e)) from e
+
+            if await transcode(
+                audio,
+                bitrate,
+                channels,
+                volume,
+                connection._player._store,
+                generation,
+            ):
+                return
 
             args: list[str] = [
                 connection._client._config._encoder._path,
