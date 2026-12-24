@@ -7,9 +7,13 @@ For full details, click a specific version.
     If you ever come across an issue during our `alpha`/`beta` stage, **please** notify us ASAP.
     We want to weed out as much issues as possible before our `1.0.0` release.
 
-## 0.8.0 (In Progress)
+## 0.9.0 (UNRELEASED)
 
-### 0.8.0a1 (December 23rd, 2026)
+- Bot is deafened by default when not recording.
+
+[View pre-release changelog ->](0.9.0.md)
+
+## 0.8.0 (December 23rd, 2026)
 
 - Dropped `Python` `3.10`, added `3.15`.
 - Additional `E2EE/DAVE Protocol Required` voice close code.
@@ -28,7 +32,7 @@ For full details, click a specific version.
 - Player `set_priority/volume()` methods no longer return `Result`.
 - Miscellaneous fixes and changes.
 
-[View pre-release changelog ->](0.8.0a1.md)
+[View pre-release changelog ->](0.8.0.md)
 
 !!! warning "Contains breaking changes"
 

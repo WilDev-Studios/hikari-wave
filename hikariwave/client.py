@@ -392,7 +392,7 @@ class VoiceClient:
         channel_id: hikari.Snowflakeish,
         *,
         mute: bool = False,
-        deaf: bool = True,
+        deaf: bool | None = None,
     ) -> VoiceConnection:
         """
         Connect to a voice channel.
@@ -405,8 +405,9 @@ class VoiceClient:
             The ID of the voice channel to connect to.
         mute : bool
             If the bot should be muted upon joining the voice channel.
-        deaf : bool
+        deaf : bool | None
             If the bot should be deafened upon joining the voice channel.
+            If not provided, the bot is only deafened when it isn't set to `record`.
 
         Returns
         -------
@@ -432,6 +433,10 @@ class VoiceClient:
         verify_type(guild_id, hikari.Snowflakeish, "guild_id")
         verify_type(channel_id, hikari.Snowflakeish, "channel_id")
         verify_type(mute, bool, "mute")
+
+        if deaf is None:
+            deaf = not self._config.record
+
         verify_type(deaf, bool, "deaf")
 
         guild_id: hikari.Snowflake = hikari.Snowflake(guild_id)
@@ -557,8 +562,8 @@ class VoiceClient:
         *,
         guild_id: hikari.Snowflakeish | None = None,
         old_channel_id: hikari.Snowflakeish | None = None,
-        mute: bool = False,
-        deaf: bool = True,
+        mute: bool | None = None,
+        deaf: bool | None = None,
     ) -> VoiceConnection:
         """
         Move to another voice channel (disconnect from old, connect to new).
@@ -573,8 +578,10 @@ class VoiceClient:
             If provided, the ID of the old voice channel to move from (disconnect).
         mute : bool | None
             If the bot should be muted upon moving channels.
+            If not provided, this stays the same.
         deaf : bool | None
             If the bot should be deafened upon moving channels.
+            If not provided, this stays the same.
 
         Note
         ----
@@ -640,6 +647,6 @@ class VoiceClient:
         return await self.__start(
             guild_id,
             hikari.Snowflake(new_channel_id),
-            mute,
-            deaf,
+            connection._mute if mute is None else mute,
+            connection._deaf if deaf is None else deaf,
         )

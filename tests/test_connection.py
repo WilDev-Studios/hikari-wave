@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSource, make_client, make_state, until
+from hikariwave.config import Config
 from hikariwave.internal.constants import Opcode
 from hikariwave.internal.error import ClientError, GatewayError
 from hikariwave.networking.server import VoiceServer
@@ -353,5 +354,28 @@ def test_unknown_guilds_and_channels(server):
 
         assert (await client.move(OTHER_CHANNEL_ID, guild_id=int(GUILD_ID))).channel_id == OTHER_CHANNEL_ID
         await client.disconnect(guild_id=int(GUILD_ID))
+
+    asyncio.run(run())
+
+@pytest.mark.parametrize("record,deaf,expected", [
+    (False, None, True),
+    (True, None, False),
+    (False, False, False),
+])
+def test_only_deafened_when_not_recording(server, record, deaf, expected):
+    async def run():
+        client = await make_client()
+        client._config = Config(record=record)
+
+        connection = await client.connect(GUILD_ID, CHANNEL_ID, mute=True, deaf=deaf)
+        assert connection._deaf is expected
+
+        connection = await client.move(OTHER_CHANNEL_ID, guild_id=GUILD_ID)
+        assert (connection._mute, connection._deaf) == (True, expected)
+
+        connection = await client.move(CHANNEL_ID, guild_id=GUILD_ID, mute=False, deaf=not expected)
+        assert (connection._mute, connection._deaf) == (False, not expected)
+
+        await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
