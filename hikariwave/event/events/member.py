@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import hikari
+
 from hikariwave.event.events.base import WaveEvent
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.ogg import opus_to_ogg
 
-import hikari
+if TYPE_CHECKING:
+    from hikariwave.audio.source import BufferAudioSource
 
 __all__ = (
     "MemberEvent",
@@ -18,6 +23,7 @@ __all__ = (
     "MemberStartSpeakingEvent",
     "MemberStopSpeakingEvent",
 )
+
 
 @dataclass(frozen=True, init=False, slots=True)
 class MemberEvent(WaveEvent):
@@ -62,6 +68,9 @@ class MemberSpeechEvent(MemberEvent):
     Speech longer than 5 minutes is split into multiple events.
     """
 
+    opus: list[bytes]
+    """The Opus packets emitted from this member, each containing 20 milliseconds of audio."""
+
     @property
     def duration(self) -> float:
         """The length of the audio emitted from this member, in seconds."""
@@ -72,8 +81,19 @@ class MemberSpeechEvent(MemberEvent):
         """The audio emitted from this member as the contents of an `.ogg` file, converted on each access."""
         return opus_to_ogg(self.opus)
 
-    opus: list[bytes]
-    """The Opus packets emitted from this member, each containing 20 milliseconds of audio."""
+    def to_source(self) -> BufferAudioSource:
+        """
+        Create an audio source from this speech, to play it with an audio player.
+
+        Returns
+        -------
+        BufferAudioSource
+            The playable audio source.
+        """
+
+        # Would be circularly imported if file-wide
+        from hikariwave.audio.source import BufferAudioSource
+        return BufferAudioSource(self.ogg, self.duration)
 
 @dataclass(frozen=True, init=False, slots=True)
 class MemberStartSpeakingEvent(MemberEvent):

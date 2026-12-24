@@ -10,6 +10,7 @@ For full details, click a specific version.
 ## 0.9.0 (UNRELEASED)
 
 - Bot is deafened by default when not recording.
+- `to_source()` `MemberSpeechEvent` method to automatically convert the event audio into a playable source.
 
 [View pre-release changelog ->](0.9.0.md)
 
