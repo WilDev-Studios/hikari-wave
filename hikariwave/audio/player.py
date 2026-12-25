@@ -715,7 +715,7 @@ class AudioPlayer:
 
     async def resume(self) -> Result:
         """
-        Resume playback of paused audio.
+        Resume playback of paused audio, or start the queue if nothing is playing.
 
         Returns
         -------
@@ -724,6 +724,10 @@ class AudioPlayer:
         """
 
         async with self._lock:
+            if self._state is AudioPlaybackState.IDLE and self._queue:
+                self.__ensure_loop()
+                return Result.succeeded()
+
             if self._state != AudioPlaybackState.PAUSED:
                 return Result.failed(self.__invalid_reason())
 
