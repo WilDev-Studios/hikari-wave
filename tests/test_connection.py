@@ -487,3 +487,27 @@ def test_connection_without_heartbeat_answers_is_replaced(server, monkeypatch):
         await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
+
+def test_guilds_and_channels_can_be_objects(server):
+    class Thing(hikari.Unique):
+        def __init__(self, id):
+            self._id = id
+
+        @property
+        def id(self):
+            return self._id
+
+    async def run():
+        client = await make_client()
+        guild, channel = Thing(GUILD_ID), Thing(CHANNEL_ID)
+
+        connection = await client.connect(guild, channel)
+        assert client.get_connection(guild_id=guild) is connection
+        assert client.get_connection(channel_id=channel) is connection
+        await client.move(Thing(OTHER_CHANNEL_ID), guild_id=guild)
+        await client.disconnect(channel_id=Thing(OTHER_CHANNEL_ID))
+
+        with pytest.raises(TypeError, match="guild_id must be `int` or a `hikari` object, not `str`"):
+            await client.connect("1", CHANNEL_ID)
+
+    asyncio.run(run())

@@ -23,7 +23,10 @@ from hikariwave.internal.error import (
     ClientError,
     GatewayError,
 )
-from hikariwave.internal.helpers import verify_type
+from hikariwave.internal.helpers import (
+    to_snowflake,
+    verify_type,
+)
 from hikariwave.internal.tasks import TaskManager
 from types import MappingProxyType
 from typing import (
@@ -422,8 +425,8 @@ class VoiceClient:
 
     async def connect(
         self,
-        guild_id: hikari.Snowflakeish,
-        channel_id: hikari.Snowflakeish,
+        guild_id: hikari.SnowflakeishOr[hikari.PartialGuild],
+        channel_id: hikari.SnowflakeishOr[hikari.PartialChannel],
         *,
         mute: bool = False,
         deaf: bool | None = None,
@@ -433,9 +436,9 @@ class VoiceClient:
 
         Parameters
         ----------
-        guild_id : hikari.Snowflakeish
+        guild_id : hikari.SnowflakeishOr[hikari.PartialGuild]
             The ID of the guild to connect to.
-        channel_id : hikari.Snowflakeish
+        channel_id : hikari.SnowflakeishOr[hikari.PartialChannel]
             The ID of the voice channel to connect to.
         mute : bool
             If the bot should be muted upon joining the voice channel.
@@ -456,7 +459,7 @@ class VoiceClient:
         GatewayError
             If Discord doesn't respond in time or the voice server can't be reached.
         TypeError
-            - If `guild_id` or `channel_id` are not `hikari.Snowflakeish`.
+            - If `guild_id` or `channel_id` are not an ID or `hikari` object.
             - If `mute` or `deaf` are not `bool`.
         """
 
@@ -464,17 +467,14 @@ class VoiceClient:
             error: str = "The voice client isn't able to open new connections currently"
             raise ClientError(error)
 
-        verify_type(guild_id, hikari.Snowflakeish, "guild_id")
-        verify_type(channel_id, hikari.Snowflakeish, "channel_id")
+        guild_id: hikari.Snowflake = to_snowflake(guild_id, "guild_id")
+        channel_id: hikari.Snowflake = to_snowflake(channel_id, "channel_id")
         verify_type(mute, bool, "mute")
 
         if deaf is None:
             deaf = not self._config.record
 
         verify_type(deaf, bool, "deaf")
-
-        guild_id: hikari.Snowflake = hikari.Snowflake(guild_id)
-        channel_id: hikari.Snowflake = hikari.Snowflake(channel_id)
 
         if guild_id in self._connections:
             error: str = "An active connection to this guild/channel already exists"
@@ -494,17 +494,17 @@ class VoiceClient:
     async def disconnect(
         self,
         *,
-        guild_id: hikari.Snowflakeish | None = None,
-        channel_id: hikari.Snowflakeish | None = None,
+        guild_id: hikari.SnowflakeishOr[hikari.PartialGuild] | None = None,
+        channel_id: hikari.SnowflakeishOr[hikari.PartialChannel] | None = None,
     ) -> None:
         """
         Disconnect from a voice channel.
 
         Parameters
         ----------
-        guild_id : hikari.Snowflakeish | None
+        guild_id : hikari.SnowflakeishOr[hikari.PartialGuild] | None
             If provided, the ID of the guild that is connected.
-        channel_id : hikari.Snowflakeish | None
+        channel_id : hikari.SnowflakeishOr[hikari.PartialChannel] | None
             If provided, the ID of the voice channel that is connected.
 
         Note
@@ -516,7 +516,7 @@ class VoiceClient:
         ClientError
             If no active connection to the guild/channel exists.
         TypeError
-            If `guild_id` or `channel_id` are not `hikari.Snowflakeish`.
+            If `guild_id` or `channel_id` are not an ID or `hikari` object.
         ValueError
             If neither `guild_id` nor `channel_id` are provided.
         """
@@ -526,13 +526,11 @@ class VoiceClient:
             raise ValueError(error)
 
         if guild_id is not None:
-            verify_type(guild_id, hikari.Snowflakeish, "guild_id")
+            guild_id = to_snowflake(guild_id, "guild_id")
 
         if channel_id is not None:
-            verify_type(channel_id, hikari.Snowflakeish, "channel_id")
-
-        if channel_id:
-            guild_id = self._connectionsr.get(hikari.Snowflake(channel_id))
+            channel_id = to_snowflake(channel_id, "channel_id")
+            guild_id = self._connectionsr.get(channel_id)
 
             if guild_id is None:
                 guild_id = next((guild for guild, (channel, _) in self._connecting.items() if channel == channel_id), None)
@@ -546,17 +544,17 @@ class VoiceClient:
     def get_connection(
         self,
         *,
-        guild_id: hikari.Snowflakeish | None = None,
-        channel_id: hikari.Snowflakeish | None = None,
+        guild_id: hikari.SnowflakeishOr[hikari.PartialGuild] | None = None,
+        channel_id: hikari.SnowflakeishOr[hikari.PartialChannel] | None = None,
     ) -> VoiceConnection | None:
         """
         Get an active voice connection.
 
         Parameters
         ----------
-        guild_id : hikari.Snowflakeish | None
+        guild_id : hikari.SnowflakeishOr[hikari.PartialGuild] | None
             If provided, the ID of the guild that is connected.
-        channel_id : hikari.Snowflakeish | None
+        channel_id : hikari.SnowflakeishOr[hikari.PartialChannel] | None
             If provided, the ID of the voice channel that is connected.
 
         Note
@@ -571,7 +569,7 @@ class VoiceClient:
         Raises
         ------
         TypeError
-            If `guild_id` or `channel_id` are not `hikari.Snowflakeish`.
+            If `guild_id` or `channel_id` are not an ID or `hikari` object.
         ValueError
             If neither `guild_id` nor `channel_id` are provided.
         """
@@ -580,22 +578,20 @@ class VoiceClient:
             error: str = "A guild ID or channel ID must be provided"
             raise ValueError(error)
 
-        if guild_id:
-            verify_type(guild_id, hikari.Snowflakeish, "guild_id")
+        if guild_id is not None:
+            guild_id = to_snowflake(guild_id, "guild_id")
 
-        if channel_id:
-            verify_type(channel_id, hikari.Snowflakeish, "channel_id")
-
-            guild_id = self._connectionsr.get(hikari.Snowflake(channel_id))
+        if channel_id is not None:
+            guild_id = self._connectionsr.get(to_snowflake(channel_id, "channel_id"))
 
         return self._connections.get(guild_id)
 
     async def move(
         self,
-        new_channel_id: hikari.Snowflakeish,
+        new_channel_id: hikari.SnowflakeishOr[hikari.PartialChannel],
         *,
-        guild_id: hikari.Snowflakeish | None = None,
-        old_channel_id: hikari.Snowflakeish | None = None,
+        guild_id: hikari.SnowflakeishOr[hikari.PartialGuild] | None = None,
+        old_channel_id: hikari.SnowflakeishOr[hikari.PartialChannel] | None = None,
         mute: bool | None = None,
         deaf: bool | None = None,
     ) -> VoiceConnection:
@@ -605,11 +601,11 @@ class VoiceClient:
 
         Parameters
         ----------
-        new_channel_id : hikari.Snowflakeish
+        new_channel_id : hikari.SnowflakeishOr[hikari.PartialChannel]
             The ID of the new voice channel to move to (connect).
-        guild_id : hikari.Snowflakeish | None
+        guild_id : hikari.SnowflakeishOr[hikari.PartialGuild] | None
             If provided, the ID of the guild of the connection.
-        old_channel_id : hikari.Snowflakeish | None
+        old_channel_id : hikari.SnowflakeishOr[hikari.PartialChannel] | None
             If provided, the ID of the old voice channel to move from (disconnect).
         mute : bool | None
             If the bot should be muted upon moving channels.
@@ -635,7 +631,7 @@ class VoiceClient:
         GatewayError
             If Discord doesn't move the bot in time, like when it isn't allowed to join the channel.
         TypeError
-            - If `new_channel_id`, `guild_id`, or `old_channel_id` are not `hikari.Snowflakeish`.
+            - If `new_channel_id`, `guild_id`, or `old_channel_id` are not an ID or `hikari` object.
             - If `mute` or `deaf` are not `bool`.
         ValueError
             If neither of `guild_id` nor `old_channel_id` are provided.
@@ -649,13 +645,13 @@ class VoiceClient:
             error: str = "A guild ID or old channel ID must be provided"
             raise ValueError(error)
 
-        verify_type(new_channel_id, hikari.Snowflakeish, "new_channel_id")
+        channel_id: hikari.Snowflake = to_snowflake(new_channel_id, "new_channel_id")
 
         if guild_id is not None:
-            verify_type(guild_id, hikari.Snowflakeish, "guild_id")
+            guild_id = to_snowflake(guild_id, "guild_id")
 
         if old_channel_id is not None:
-            verify_type(old_channel_id, hikari.Snowflakeish, "old_channel_id")
+            guild_id = self._connectionsr.get(to_snowflake(old_channel_id, "old_channel_id"))
 
         if mute is not None:
             verify_type(mute, bool, "mute")
@@ -663,15 +659,11 @@ class VoiceClient:
         if deaf is not None:
             verify_type(deaf, bool, "deaf")
 
-        if old_channel_id:
-            guild_id = self._connectionsr.get(hikari.Snowflake(old_channel_id))
-
         connection: VoiceConnection | None = self._connections.get(guild_id)
         if not connection:
             error: str = "No active connection to the guild/channel exists"
             raise ClientError(error)
 
-        channel_id: hikari.Snowflake = hikari.Snowflake(new_channel_id)
         mute = connection._mute if mute is None else mute
         deaf = connection._deaf if deaf is None else deaf
 
