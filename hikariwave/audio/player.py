@@ -104,7 +104,7 @@ class AudioPlayer:
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_volume_filter", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
-        "_queue", "_history", "_encoders", "_is_closed", "_loop", "_again",
+        "_queue", "_history", "_encoders", "_is_closed", "_loop", "_again", "_playing", "_changed",
         "_event_pause",
         "_lock",
     )
@@ -151,6 +151,8 @@ class AudioPlayer:
         self._is_closed: bool = False
         self._loop: LoopMode = LoopMode.OFF
         self._again: QueuedAudio | None = None
+        self._playing: QueuedAudio | None = None
+        self._changed: asyncio.Event = asyncio.Event()
 
         self._event_pause: asyncio.Event = asyncio.Event()
         self._event_pause.set()
@@ -197,6 +199,7 @@ class AudioPlayer:
             return
 
         self._player_task = self._connection._client._tasks.create(self.__player_loop(), name="player_loop")
+        self._player_task.add_done_callback(lambda _: self.__set_ended())
 
     def __finish(self, source: AudioSource) -> None:
         if self._loop is LoopMode.CURRENT and self._state is not AudioPlaybackState.STOPPING:
@@ -346,6 +349,7 @@ class AudioPlayer:
 
                 queued: QueuedAudio = self._queue.popleft()
                 self._current = queued.audio
+                self._playing = queued
                 self._again = QueuedAudio(queued.audio, AudioOrigin.LOOP)
                 self._state = AudioPlaybackState.BUFFERING if self._event_pause.is_set() else AudioPlaybackState.PAUSED
                 self._is_loading = True
@@ -364,6 +368,7 @@ class AudioPlayer:
 
                 if not await self.__player(queued.origin, is_loaded):
                     self._current = None
+                    self.__set_ended()
                     continue
 
                 finished: AudioSource = self._current
@@ -381,6 +386,7 @@ class AudioPlayer:
                     channel_id=self._connection._channel_id,
                     guild_id=self._connection._guild_id,
                 )
+                self.__set_ended()
 
                 if self._queue:
                     self._state = AudioPlaybackState.BUFFERING
@@ -437,6 +443,13 @@ class AudioPlayer:
         for _ in range(5):
             await self.__send_opus(Audio.SILENCE)
             await asyncio.sleep(Audio.FRAME_LENGTH / 1000)
+
+    def __set_ended(self) -> None:
+        """Wake everything that uses `wait()`."""
+
+        self._playing = None
+        self._changed.set()
+        self._changed = asyncio.Event()
 
     async def __skip(self) -> None:
         self._state = AudioPlaybackState.STOPPING
@@ -1105,3 +1118,40 @@ class AudioPlayer:
     def volume(self) -> float | str | None:
         """The current volume of the player."""
         return self._volume
+
+    async def wait(self, *, queue: bool = False) -> None:
+        """
+        Wait until the current audio ends, is skipped, or can't be played.
+        If nothing is playing or about to, this returns right away.
+
+        Parameters
+        ----------
+        queue : bool
+            If the whole queue should end instead.
+            This waits forever if it's repeated.
+
+        Raises
+        ------
+        TypeError
+            If `queue` is not `bool`.
+        """
+
+        if not isinstance(queue, bool):
+            error: str = "Provided queue must be `bool`"
+            raise TypeError(error)
+
+        def is_running() -> bool:
+            return self._player_task is not None and not self._player_task.done()
+
+        if queue:
+            while is_running():
+                await self._changed.wait()
+
+            return
+
+        target: QueuedAudio | None = self._playing if self._state in ACTIVE else None
+        if target is None and self._queue:
+            target = self._queue[0]
+
+        while target is not None and is_running() and (target is self._playing or target in self._queue):
+            await self._changed.wait()
