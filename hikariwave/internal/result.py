@@ -27,6 +27,8 @@ class ResultReason(IntEnum):
     """The player is already playing."""
     FULL_QUEUE    = 7
     """The audio queue has no more space."""
+    DISCONNECTED  = 8
+    """The player's voice connection has been closed."""
 
 @dataclass(frozen=True, slots=True)
 class Result:

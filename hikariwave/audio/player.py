@@ -81,7 +81,7 @@ class AudioPlayer:
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
-        "_queue", "_history", "_encoders", "_error",
+        "_queue", "_history", "_encoders", "_error", "_is_closed",
         "_event_pause",
         "_lock",
     )
@@ -121,6 +121,7 @@ class AudioPlayer:
         self._history: deque[AudioSource] = deque()
         self._encoders: set[asyncio.Task[None]] = set()
         self._error: Exception | None = None
+        self._is_closed: bool = False
 
         self._event_pause: asyncio.Event = asyncio.Event()
         self._event_pause.set()
@@ -387,6 +388,9 @@ class AudioPlayer:
             raise TypeError(error)
 
         async with self._lock:
+            if self._is_closed:
+                return Result.failed(ResultReason.DISCONNECTED)
+
             if self.__queue_space() < 1:
                 return Result.failed(ResultReason.FULL_QUEUE)
 
@@ -443,6 +447,9 @@ class AudioPlayer:
             raise TypeError(error)
 
         async with self._lock:
+            if self._is_closed:
+                return Result.failed(ResultReason.DISCONNECTED)
+
             space: int = self.__queue_space()
             self._queue.extend(new_sources[:space])
 
@@ -584,6 +591,9 @@ class AudioPlayer:
             raise TypeError(error)
 
         async with self._lock:
+            if self._is_closed:
+                return Result.failed(ResultReason.DISCONNECTED)
+
             if self._queue and self._queue[0].origin is AudioOrigin.PLAY:
                 self._queue.popleft()
 
@@ -607,6 +617,9 @@ class AudioPlayer:
         """
 
         async with self._lock:
+            if self._is_closed:
+                return Result.failed(ResultReason.DISCONNECTED)
+
             if not self._history:
                 return Result.failed(ResultReason.EMPTY_HISTORY)
 
