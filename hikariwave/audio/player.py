@@ -80,6 +80,15 @@ class QueuedAudio:
     origin: AudioOrigin
     """The origin of the audio."""
 
+def validate_index(index: object) -> None:
+    if not isinstance(index, int):
+        error: str = "Provided index must be `int`"
+        raise TypeError(error)
+
+    if index < 0:
+        error: str = "Provided index must be at least `0`"
+        raise ValueError(error)
+
 ACTIVE: tuple[AudioPlaybackState, ...] = (
     AudioPlaybackState.BUFFERING,
     AudioPlaybackState.PAUSED,
@@ -454,6 +463,7 @@ class AudioPlayer:
         source: AudioSource,
         *,
         autoplay: bool = True,
+        index: int | None = None,
     ) -> Result:
         """
         Add audio to the queue.
@@ -463,7 +473,9 @@ class AudioPlayer:
         source : AudioSource
             The audio to add to the queue.
         autoplay : bool
-            Play this audio if no audio is currently playing.
+            Play this audio if no audio is currently playing. If `False`, use `resume()` to start the queue.
+        index : int | None
+            If provided, where to put the audio in the queue, with `0` being the next one to play. Otherwise, it's added to the end.
 
         Returns
         -------
@@ -475,6 +487,9 @@ class AudioPlayer:
         TypeError
             - If `source` is not `AudioSource`.
             - If `autoplay` is not `bool`.
+            - If `index` is provided and is not `int`.
+        ValueError
+            If `index` is provided and is negative.
         """
 
         if not isinstance(source, AudioSource):
@@ -485,6 +500,9 @@ class AudioPlayer:
             error: str = "Provided autoplay must be `bool`"
             raise TypeError(error)
 
+        if index is not None:
+            validate_index(index)
+
         async with self._lock:
             if self._is_closed:
                 return Result.failed(ResultReason.DISCONNECTED)
@@ -492,7 +510,7 @@ class AudioPlayer:
             if self.__queue_space() < 1:
                 return Result.failed(ResultReason.FULL_QUEUE)
 
-            self._queue.append(QueuedAudio(source, AudioOrigin.QUEUE))
+            self._queue.insert(len(self._queue) if index is None else index, QueuedAudio(source, AudioOrigin.QUEUE))
 
             if autoplay:
                 self.__ensure_loop()
@@ -624,6 +642,43 @@ class AudioPlayer:
     def loop(self) -> LoopMode:
         """What is repeated, which is nothing by default."""
         return self._loop
+
+    async def move_queue(self, index: int, new_index: int) -> Result:
+        """
+        Move audio to another place in the queue.
+
+        Parameters
+        ----------
+        index : int
+            Where the audio is in the queue, with `0` being the next one to play.
+        new_index : int
+            Where to move it.
+
+        Returns
+        -------
+        Result
+            The operation's return result.
+
+        Raises
+        ------
+        TypeError
+            If `index` or `new_index` are not `int`.
+        ValueError
+            If `index` or `new_index` are negative.
+        """
+
+        validate_index(index)
+        validate_index(new_index)
+
+        async with self._lock:
+            if index >= len(self._queue) or new_index >= len(self._queue):
+                return Result.failed(ResultReason.NOT_FOUND)
+
+            queued: QueuedAudio = self._queue[index]
+            del self._queue[index]
+            self._queue.insert(new_index, queued)
+
+        return Result.succeeded()
 
     async def next(self) -> Result:
         """
@@ -789,15 +844,15 @@ class AudioPlayer:
 
     async def remove_queue(
         self,
-        source: AudioSource,
+        source: AudioSource | int,
     ) -> Result:
         """
         Remove audio from the queue.
 
         Parameters
         ----------
-        source : AudioSource
-            The audio to remove from the queue.
+        source : AudioSource | int
+            The audio to remove from the queue, or where it is, with `0` being the next one to play.
 
         Returns
         -------
@@ -807,30 +862,27 @@ class AudioPlayer:
         Raises
         ------
         TypeError
-            If `source` is not `AudioSource`.
+            If `source` is not `AudioSource` or `int`.
+        ValueError
+            If `source` is `int` and is negative.
         """
 
-        if not isinstance(source, AudioSource):
-            error: str = "Provided source is not `AudioSource`"
+        if isinstance(source, int):
+            validate_index(source)
+        elif not isinstance(source, AudioSource):
+            error: str = "Provided source must be `AudioSource` or `int`"
             raise TypeError(error)
 
         async with self._lock:
             if not self._queue:
                 return Result.failed(ResultReason.EMPTY_QUEUE)
 
-            found: bool = False
-            for queued in tuple(self._queue):
-                if queued.audio != source:
-                    continue
+            for index, queued in enumerate(self._queue):
+                if index == source or queued.audio == source:
+                    del self._queue[index]
+                    return Result.succeeded()
 
-                self._queue.remove(queued)
-                found = True
-                break
-
-        if not found:
-            return Result.failed(ResultReason.NOT_FOUND)
-
-        return Result.succeeded()
+        return Result.failed(ResultReason.NOT_FOUND)
 
     async def resume(self) -> Result:
         """
@@ -954,6 +1006,49 @@ class AudioPlayer:
             random.shuffle(queue)
             self._queue.clear()
             self._queue.extend(queue)
+
+        return Result.succeeded()
+
+    async def skip_to(self, index: int) -> Result:
+        """
+        Skip to audio in the queue. Everything before it is removed, or goes to the end if the queue is repeated.
+
+        Parameters
+        ----------
+        index : int
+            Where the audio is in the queue, with `0` being the next one to play.
+
+        Returns
+        -------
+        Result
+            The operation's return result.
+
+        Raises
+        ------
+        TypeError
+            If `index` is not `int`.
+        ValueError
+            If `index` is negative.
+        """
+
+        validate_index(index)
+
+        async with self._lock:
+            if self._is_closed:
+                return Result.failed(ResultReason.DISCONNECTED)
+
+            if index >= len(self._queue):
+                return Result.failed(ResultReason.NOT_FOUND)
+
+            skipped: list[QueuedAudio] = [self._queue.popleft() for _ in range(index)]
+
+            if self._state in ACTIVE:
+                await self.__skip()
+            else:
+                self.__ensure_loop()
+
+            if self._loop is LoopMode.QUEUE:
+                self._queue.extend(skipped)
 
         return Result.succeeded()
 
