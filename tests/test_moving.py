@@ -52,10 +52,7 @@ def test_moving_keeps_the_player(server, through_client):
     asyncio.run(run())
 
 
-def test_moving_is_not_allowed(server, monkeypatch):
-    wait_for = asyncio.wait_for
-    monkeypatch.setattr(asyncio, "wait_for", lambda awaitable, timeout: wait_for(awaitable, min(timeout, 0.1)))
-
+def test_moving_is_not_allowed(server):
     async def run():
         client, connection = await start_playing(server)
         client._bot.allowed = False

@@ -183,7 +183,9 @@ class VoiceConnection:
                 self._online.clear()
 
                 try:
-                    await asyncio.wait_for(self._new_server.wait(), 5.0)
+                    async with asyncio.timeout(5.0):
+                        await self._new_server.wait()
+
                     recovered: bool = await self.__recover(False)
                 except TimeoutError:
                     recovered: bool = False
@@ -226,7 +228,8 @@ class VoiceConnection:
 
             if asyncio.get_running_loop().time() < self._moving_until:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self._new_server.wait(), 3.0)
+                    async with asyncio.timeout(3.0):
+                        await self._new_server.wait()
 
             for attempt in range(1, ATTEMPTS + 1):
                 self._failure = None

@@ -379,7 +379,8 @@ class VoiceClient:
         )
 
         try:
-            await asyncio.wait_for(connection._new_server.wait(), 3.0)
+            async with asyncio.timeout(3.0):
+                await connection._new_server.wait()
         except TimeoutError as e:
             error: str = "Voice server update timed out"
             raise GatewayError(error) from e
@@ -684,7 +685,8 @@ class VoiceClient:
 
         if channel_id != connection._channel_id:
             try:
-                await asyncio.wait_for(connection._moved.wait(), 3.0)
+                async with asyncio.timeout(3.0):
+                    await connection._moved.wait()
             except TimeoutError as e:
                 connection._moving_until = 0.0
 
