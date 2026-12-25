@@ -383,7 +383,7 @@ class Config:
     @property
     def encoder(self) -> EncoderConfig:
         """The audio encoding configuration - Only applicable globally, not per-connection."""
-        return self._ffmpeg
+        return self._encoder
 
     @property
     def max_history(self) -> int | None:

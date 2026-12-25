@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fakes import CHANNEL_ID, GUILD_ID, FakeSource, make_client, until
 from hikariwave.audio.ffmpeg import FFmpegProcess, FFmpegWorker
-from hikariwave.config import BufferConfig, BufferMode, Config
+from hikariwave.config import BufferConfig, BufferMode, Config, EncoderConfig
 from hikariwave.internal.result import ResultReason
 
 import asyncio
@@ -98,3 +98,7 @@ def test_buffer_changes_apply_to_the_next_audio(server, tmp_path):
         await until(lambda: not store._is_disk and not list(tmp_path.rglob("*.wcf")))
 
     with_connection(test)
+
+def test_encoder_settings_can_be_read():
+    encoder = EncoderConfig(path="other-ffmpeg")
+    assert Config(encoder=encoder).encoder is encoder
