@@ -1,6 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Mapping,
+)
+from concurrent.futures import (
+    Future,
+    wait,
+)
 from hikariwave.internal.download import download
 from hikariwave.internal.playlist import (
     follow_playlist,
@@ -142,11 +151,19 @@ class RemoteFile:
             The next part, or nothing at the end of the file.
         """
 
-        if self._closed:
-            error: str = "Remote file is closed"
+        error: str = "Remote file is closed"
+
+        if self._closed or not self._loop.is_running():
             raise ValueError(error)
 
-        return asyncio.run_coroutine_threadsafe(self._read(size), self._loop).result()
+        future: Future[bytes] = asyncio.run_coroutine_threadsafe(self._read(size), self._loop)
+
+        while not wait((future,), timeout=1.0).done:
+            if self._closed or not self._loop.is_running():
+                future.cancel()
+                raise ValueError(error)
+
+        return future.result()
 
     def seek(self, offset: int, whence: int = 0) -> int:
         """
