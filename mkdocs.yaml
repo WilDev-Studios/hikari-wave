@@ -70,6 +70,11 @@ extra:
 
 nav:
   - Home: index.md
+  - Guides:
+    - Music Bot: pages/guides/music-bot.md
+    - Recording Speech: pages/guides/recording.md
+    - Audio Sources: pages/guides/sources.md
+    - Hosting: pages/guides/hosting.md
   - API Reference:
     - Index: pages/api/index.md
     - hikariwave.audio:
