@@ -162,7 +162,7 @@ class VoiceGateway:
 
                             self._connection._server._speakers[ssrc] = user_id
                         case Opcode.HEARTBEAT_ACK:
-                            self._heartbeat_ack = time.time()
+                            self._heartbeat_ack = time.monotonic()
                             self._latency = self._heartbeat_ack - self._heartbeat_sent
                         case Opcode.RESUMED:
                             self._state = GatewayState.CONNECTED
@@ -221,11 +221,13 @@ class VoiceGateway:
             return
 
     async def __loop_heartbeat(self, interval: float) -> None:
+        self._heartbeat_ack = time.monotonic()
+
         while self._state in (GatewayState.CONNECTED, GatewayState.CONNECTING):
             try:
-                now: float = time.time()
+                now: float = time.monotonic()
 
-                if self._heartbeat_ack > 0 and now - self._heartbeat_ack > interval * 2:
+                if now - self._heartbeat_ack > interval * 2:
                     logger.warning("Voice gateway heartbeat ACK timed out")
                     raise ReconnectSignal()
 

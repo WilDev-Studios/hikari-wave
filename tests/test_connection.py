@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSource, make_client, make_state, until
+from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSocket, FakeSource, make_client, make_state, until
 from hikariwave.client import VoiceClient
 from hikariwave.config import Config
 from hikariwave.internal.constants import Opcode
@@ -466,5 +466,24 @@ def test_unsupported_encryption_is_explained(server, monkeypatch):
         async with asyncio.timeout(2.0):
             with pytest.raises(GatewayError, match="supported encryption mode"):
                 await client.connect(GUILD_ID, CHANNEL_ID)
+
+    asyncio.run(run())
+
+def test_connection_without_heartbeat_answers_is_replaced(server, monkeypatch):
+    say = FakeSocket.say
+
+    def say_with_fast_heartbeat(socket, opcode, data, **extra):
+        if opcode == Opcode.HELLO:
+            data = {"heartbeat_interval": 50}
+
+        say(socket, opcode, data, **extra)
+
+    monkeypatch.setattr(FakeSocket, "say", say_with_fast_heartbeat)
+
+    async def run():
+        client = await make_client()
+        await client.connect(GUILD_ID, CHANNEL_ID)
+        await until(lambda: "VoiceReconnectEvent" in client._bot.names())
+        await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
