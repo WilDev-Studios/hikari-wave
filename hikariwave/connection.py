@@ -15,6 +15,7 @@ from hikariwave.internal.constants import (
 from hikariwave.internal.dev import log_exception
 from hikariwave.internal.encrypt import Encrypt
 from hikariwave.internal.error import (
+    ClientError,
     GatewayError,
     ServerError,
 )
@@ -42,7 +43,11 @@ if TYPE_CHECKING:
     from hikariwave.client import VoiceClient
     from hikariwave.impl.cache import VoiceChannelMetadata
 
-__all__ = ("VoiceConnection",)
+__all__ = (
+    "ConnectionState",
+    "VoiceConnection",
+)
+
 
 logger: logging.Logger = logging.getLogger("wave.connection")
 
@@ -273,6 +278,17 @@ class VoiceConnection:
 
         return False
 
+    def __require_open(self) -> None:
+        if self._client._connections.get(self._guild_id) is not self:
+            error: str = "This connection is closed"
+            raise ClientError(error)
+
+    async def __update_voice_state(self, mute: bool, deaf: bool) -> None:
+        self.__require_open()
+
+        await self._client._bot.update_voice_state(self._guild_id, self._channel_id, self_mute=mute, self_deaf=deaf)
+        self._mute, self._deaf = mute, deaf
+
     async def _connect(self) -> None:
         async with self._lock:
             if self._state != ConnectionState.DISCONNECTED:
@@ -337,6 +353,11 @@ class VoiceConnection:
         """The controlling voice system client managing this connection."""
         return self._client
 
+    @property
+    def config(self) -> Config:
+        """The configuration of this connection."""
+        return self._config
+
     async def disconnect(self) -> None:
         """
         Disconnect from the current channel.
@@ -348,6 +369,16 @@ class VoiceConnection:
     def guild_id(self) -> hikari.Snowflake:
         """The ID of the guild this connection manages."""
         return self._guild_id
+
+    @property
+    def is_deaf(self) -> bool:
+        """If the bot deafened itself, so it doesn't receive any audio."""
+        return self._deaf
+
+    @property
+    def is_mute(self) -> bool:
+        """If the bot muted itself, so nobody hears its audio."""
+        return self._mute
 
     @property
     def latency(self) -> float | None:
@@ -416,3 +447,50 @@ class VoiceConnection:
 
         verify_type(config, Config, "config")
         self._config = config
+
+    async def set_deaf(self, deaf: bool) -> None:
+        """
+        Deafen or undeafen the bot.
+
+        Parameters
+        ----------
+        deaf : bool
+            If the bot should be deafened.
+            It has to hear others to `record` them.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        TypeError
+            If `deaf` is not `bool`.
+        """
+
+        verify_type(deaf, bool, "deaf")
+        await self.__update_voice_state(self._mute, deaf)
+
+    async def set_mute(self, mute: bool) -> None:
+        """
+        Mute or unmute the bot.
+        Audio keeps playing while it's muted, but nobody hears it.
+
+        Parameters
+        ----------
+        mute : bool
+            If the bot should be muted.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        TypeError
+            If `mute` is not `bool`.
+        """
+
+        verify_type(mute, bool, "mute")
+        await self.__update_voice_state(mute, self._deaf)
+
+    @property
+    def state(self) -> ConnectionState:
+        """The state of this connection, which is `CONNECTING` while it recovers from an interruption."""
+        return self._state

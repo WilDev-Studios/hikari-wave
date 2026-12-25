@@ -29,6 +29,7 @@ __all__ = (
     "BufferMode",
     "ClientError",
     "Config",
+    "ConnectionState",
     "EncoderConfig",
     "FileAudioSource",
     "GatewayError",
@@ -77,7 +78,10 @@ from hikariwave.config import (
     Config,
     EncoderConfig,
 )
-from hikariwave.connection import VoiceConnection
+from hikariwave.connection import (
+    ConnectionState,
+    VoiceConnection,
+)
 from hikariwave.event import (
     AudioBeginEvent,
     AudioElapsedEvent,
