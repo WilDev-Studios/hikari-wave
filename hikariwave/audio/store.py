@@ -39,7 +39,7 @@ class FrameStore:
     """
 
     __slots__ = (
-        "_connection", "_name", "_error", "_volume",
+        "_connection", "_name", "_error", "_volume", "_skip",
         "_live_buffer", "_generation", "_frames_per_second", "_memory_limit",
         "_frame_limit", "_space", "_is_disk",
         "_active_chunk", "_chunk_frame_limit", "_write_queue", "_disk_queue", "_backlog_frames",
@@ -63,6 +63,7 @@ class FrameStore:
         self._name: str = name
         self._error: Exception | None = None
         self._volume: float = 1.0
+        self._skip: int = 0
 
         self._live_buffer: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._generation: int = 0
@@ -241,6 +242,7 @@ class FrameStore:
             self._disk_queue.clear()
             self._backlog_frames = 0
             self._error = None
+            self._skip = 0
 
             self._refilling = False
             self._writing = False
@@ -309,6 +311,35 @@ class FrameStore:
         frames: int = self._live_buffer.qsize() + self._backlog_frames
         return self._eos_written and frames <= ENDING_SECONDS * self._frames_per_second
 
+    def skip(self, frames: int) -> bool:
+        """
+        Skip the next frames, including ones that haven't been stored yet.
+
+        Parameters
+        ----------
+        frames : int
+            The amount of frames to skip.
+
+        Returns
+        -------
+        bool
+            If they were skipped, which isn't possible if some of them are on disk.
+        """
+
+        stored: int = self._live_buffer.qsize() - (1 if self._eos_written and not self._is_disk else 0)
+
+        if self._backlog_frames and frames > stored:
+            return False
+
+        for _ in range(min(frames, stored)):
+            self._live_buffer.get_nowait()
+
+        if not self._eos_written:
+            self._skip += max(0, frames - stored)
+
+        self._space.set()
+        return True
+
     async def store_frame(self, frame: bytes | None, generation: int) -> bool:
         """
         Store a frame.
@@ -325,6 +356,10 @@ class FrameStore:
         bool
             If the frame was stored.
         """
+
+        if frame is not None and self._skip and generation == self._generation:
+            self._skip -= 1
+            return True
 
         while (
             frame is not None and generation == self._generation and

@@ -29,6 +29,8 @@ class ResultReason(IntEnum):
     """The audio queue has no more space."""
     DISCONNECTED  = 8
     """The player's voice connection has been closed."""
+    NOT_SEEKABLE  = 9
+    """The audio is live, so it only has one position."""
 
 @dataclass(frozen=True, slots=True)
 class Result:

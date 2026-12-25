@@ -279,6 +279,11 @@ class YouTubeAudioSource(AudioSource):
         return self._duration
 
     @property
+    def is_live(self) -> bool:
+        """If the video is a livestream, if discovered - Use `resolve_metadata` or `resolve_media` to attain if not discovered."""
+        return bool(self._metadata.get("is_live"))
+
+    @property
     def metadata(self) -> dict[str, Any]:
         """The metadata of the YouTube media provided, if discovered - Use `resolve_metadata` or `resolve_media` to attain if not discovered."""
         return self._metadata.copy()

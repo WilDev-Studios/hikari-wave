@@ -105,7 +105,7 @@ class AudioPlayer:
         "_volume", "_volume_filter", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
         "_queue", "_history", "_encoders", "_is_closed", "_loop", "_again", "_playing", "_changed",
-        "_event_pause",
+        "_has_seeked", "_event_pause",
         "_lock",
     )
 
@@ -153,6 +153,7 @@ class AudioPlayer:
         self._again: QueuedAudio | None = None
         self._playing: QueuedAudio | None = None
         self._changed: asyncio.Event = asyncio.Event()
+        self._has_seeked: bool = False
 
         self._event_pause: asyncio.Event = asyncio.Event()
         self._event_pause.set()
@@ -295,6 +296,11 @@ class AudioPlayer:
             if opus is None:
                 break
 
+            if self._has_seeked:
+                self._has_seeked = False
+                start_time = None
+                last_second = -1
+
             if start_time is None:
                 start_time = time.perf_counter() - (self._frames * frame_duration)
 
@@ -356,6 +362,7 @@ class AudioPlayer:
                 self._is_rewinding = False
                 self._frames = 0
                 self._volume_filter = None
+                self._has_seeked = False
 
                 is_loaded: bool = queued is self._preloaded
                 if is_loaded:
@@ -922,6 +929,68 @@ class AudioPlayer:
                 self._state = AudioPlaybackState.PLAYING
 
             self._event_pause.set()
+
+        return Result.succeeded()
+
+    async def seek(self, position: float) -> Result:
+        """
+        Continue the current audio from another position.
+        Going back, or far ahead, has to read the audio from its start again.
+        That takes a moment, depending on the position.
+
+        Parameters
+        ----------
+        position : float
+            The position in seconds, from the start of the audio.
+
+        Returns
+        -------
+        Result
+            The operation's return result.
+
+        Raises
+        ------
+        TypeError
+            If `position` is not `float` or `int`.
+        ValueError
+            If `position` is negative, or after the end of audio with a known duration.
+        """
+
+        if not isinstance(position, (float, int)):
+            error: str = "Provided position must be `float`"
+            raise TypeError(error)
+
+        if not 0 <= position < float("inf"):
+            error: str = "Provided position must be at least `0`"
+            raise ValueError(error)
+
+        async with self._lock:
+            if self._state not in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
+                return Result.failed(self.__invalid_reason())
+
+            if self._current is None or self._is_loading:
+                return Result.failed(ResultReason.INVALID)
+
+            if self._current.is_live:
+                return Result.failed(ResultReason.NOT_SEEKABLE)
+
+            if self._current.duration is not None and position >= self._current.duration:
+                error: str = "Provided position must be before the end of the audio"
+                raise ValueError(error)
+
+            frame: int = int(position * 1000 / Audio.FRAME_LENGTH)
+            ahead: int = frame - self._frames
+
+            if ahead < 0 or not self._store.skip(ahead):
+                for encoder in self._encoders - self._preload_encoders:
+                    encoder.cancel()
+
+                await self._store.clear()
+                self._store.skip(frame)
+                await self._connection._client._ffmpeg.submit(self._current, self._store)
+
+            self._frames = frame
+            self._has_seeked = True
 
         return Result.succeeded()
 
