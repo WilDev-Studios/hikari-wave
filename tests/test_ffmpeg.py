@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fakes import CHANNEL_ID, GUILD_ID, make_client, until
+from hikariwave.audio import ffmpeg as ffmpeg_module
 from hikariwave.audio.ffmpeg import FFmpegPool, FFmpegWorker
 from hikariwave.audio.source import (
     AudioInput,
@@ -20,40 +21,51 @@ import wave
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg isn't installed")
 
 
-def test_pool_reuses_slots(server, monkeypatch):
-    running = []
+def test_only_ffmpeg_needs_a_slot(server, monkeypatch):
+    started = []
 
-    async def encode(self, source, connection, generation):
-        running.append(source)
-        await asyncio.sleep(0.01)
-        running.remove(source)
+    class FakeProcess:
+        async def start(self, args, *, stdin):
+            started.append(args)
+            await asyncio.Event().wait()
 
-    monkeypatch.setattr(FFmpegWorker, "encode", encode)
+        async def terminate(self):
+            pass
+
+    async def transcode(audio, *_):
+        return audio.content == b"supported"
+
+    async def pass_through(*_):
+        return False
+
+    monkeypatch.setattr(ffmpeg_module, "FFmpegProcess", FakeProcess)
+    monkeypatch.setattr(ffmpeg_module, "pass_through", pass_through)
+    monkeypatch.setattr(ffmpeg_module, "transcode", transcode)
 
     async def run():
         client = await make_client()
         connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        encoders = connection.player._encoders
         pool = FFmpegPool(1, 1)
 
-        for number in range(4):
-            async with asyncio.timeout(1):
-                await pool.submit(number, connection)
+        await pool.submit(BufferAudioSource(b"unsupported"), connection)
+        first = next(iter(encoders))
+        await until(lambda: started)
 
-            await asyncio.sleep(0)
-            assert len(running) <= 1
+        await pool.submit(BufferAudioSource(b"unsupported"), connection)
+        await pool.submit(BufferAudioSource(b"supported"), connection)
+        await until(lambda: len(encoders) == 2)
+        assert len(started) == 1
 
-        # Cancelled before it starts
-        for encoder in tuple(connection.player._encoders):
+        first.cancel()
+        await until(lambda: len(started) == 2)
+
+        for encoder in tuple(encoders):
             encoder.cancel()
 
-        async with asyncio.timeout(1):
-            await pool.submit(5, connection)
-
-        for encoder in tuple(connection.player._encoders):
-            encoder.cancel()
-
-        async with asyncio.timeout(1):
-            await pool.submit(6, connection)
+        await until(lambda: not encoders)
+        assert not pool._slots.locked()
+        assert not pool._workers
 
         await client.disconnect(guild_id=GUILD_ID)
 

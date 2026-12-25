@@ -71,7 +71,7 @@ def test_volume_order(server, monkeypatch, source_volume, player_volume, expecte
         source._content, source._bitrate, source._channels, source._volume = "audio.mp3", None, None, source_volume
 
         with pytest.raises(OSError):
-            await FFmpegWorker().encode(source, connection, connection.player._store._generation)
+            await FFmpegWorker(asyncio.Semaphore(1)).encode(source, connection, connection.player._store._generation)
 
         assert expected in started
         assert "-nostdin" in started
