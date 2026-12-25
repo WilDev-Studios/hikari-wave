@@ -15,6 +15,7 @@ from hikariwave.internal.constants import (
 from hikariwave.internal.dev import log_exception
 from hikariwave.internal.encrypt import Encrypt
 from hikariwave.internal.error import (
+    ClientError,
     GatewayError,
     ServerError,
 )
@@ -35,6 +36,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import asyncio
+import contextlib
 import hikari
 import logging
 
@@ -42,7 +44,11 @@ if TYPE_CHECKING:
     from hikariwave.client import VoiceClient
     from hikariwave.impl.cache import VoiceChannelMetadata
 
-__all__ = ("VoiceConnection",)
+__all__ = (
+    "ConnectionState",
+    "VoiceConnection",
+)
+
 
 logger: logging.Logger = logging.getLogger("wave.connection")
 
@@ -63,8 +69,8 @@ class VoiceConnection:
 
     __slots__ = (
         "_client", "_guild_id", "_channel_id", "_endpoint", "_session_id", "_token", "_config",
-        "_ready", "_failure", "_online", "_new_server", "_mute", "_deaf", "_server", "_gateway",
-        "_lock", "_state",
+        "_ready", "_failure", "_online", "_new_server", "_moved", "_moving_until", "_mute",
+        "_deaf", "_server", "_is_suppressed", "_gateway", "_lock", "_state",
         "_reports", "_report_task",
         "_ssrc", "_encryption_mode", "_decryption_mode", "_secret",
         "_player",
@@ -110,9 +116,12 @@ class VoiceConnection:
         self._failure: Exception | None = None
         self._online: asyncio.Event = asyncio.Event()
         self._new_server: asyncio.Event = asyncio.Event()
+        self._moved: asyncio.Event = asyncio.Event()
+        self._moving_until: float = 0.0
 
         self._mute: bool = False
         self._deaf: bool = False
+        self._is_suppressed: bool = False
         self._server: VoiceServer = VoiceServer(self)
         self._gateway: VoiceGateway = VoiceGateway(self)
         self._gateway.set_callback(Opcode.READY, self.__gateway_ready)
@@ -174,7 +183,9 @@ class VoiceConnection:
                 self._online.clear()
 
                 try:
-                    await asyncio.wait_for(self._new_server.wait(), 5.0)
+                    async with asyncio.timeout(5.0):
+                        await self._new_server.wait()
+
                     recovered: bool = await self.__recover(False)
                 except TimeoutError:
                     recovered: bool = False
@@ -215,6 +226,11 @@ class VoiceConnection:
             while not self._reports.empty():
                 self._reports.get_nowait()
 
+            if asyncio.get_running_loop().time() < self._moving_until:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(3.0):
+                        await self._new_server.wait()
+
             for attempt in range(1, ATTEMPTS + 1):
                 self._failure = None
 
@@ -252,6 +268,7 @@ class VoiceConnection:
                     continue
 
                 self._state = ConnectionState.CONNECTED
+                self._moving_until = 0.0
 
                 if self._player.is_playing:
                     await self._gateway.set_speaking(True, self._player._priority)
@@ -271,6 +288,21 @@ class VoiceConnection:
                 return True
 
         return False
+
+    def __require_open(self) -> None:
+        if self._client._connections.get(self._guild_id) is not self:
+            error: str = "This connection is closed"
+            raise ClientError(error)
+
+    async def __update_stage(self, **settings: bool) -> None:
+        self.__require_open()
+        await self._client._bot.rest.edit_my_voice_state(self._guild_id, self._channel_id, **settings)
+
+    async def __update_voice_state(self, mute: bool, deaf: bool) -> None:
+        self.__require_open()
+
+        await self._client._bot.update_voice_state(self._guild_id, self._channel_id, self_mute=mute, self_deaf=deaf)
+        self._mute, self._deaf = mute, deaf
 
     async def _connect(self) -> None:
         async with self._lock:
@@ -326,6 +358,39 @@ class VoiceConnection:
         if self._state is ConnectionState.CONNECTED:
             self._reports.put_nowait(ReconnectSignal())
 
+    async def become_listener(self) -> None:
+        """
+        Move the bot to the audience of a Stage channel, or withdraw its request to speak.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        hikari.BadRequestError
+            If this isn't a Stage channel.
+        """
+
+        await self.__update_stage(suppress=True, request_to_speak=False)
+
+    async def become_speaker(self) -> None:
+        """
+        Make the bot a speaker in a Stage channel.
+        Until then, nobody there hears its audio.
+        This needs the `MUTE_MEMBERS` permission.
+        Without it, use `request_to_speak()`.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        hikari.BadRequestError
+            If this isn't a Stage channel.
+        hikari.ForbiddenError
+            If the bot doesn't have permission.
+        """
+
+        await self.__update_stage(suppress=False)
+
     @property
     def channel_id(self) -> hikari.Snowflake:
         """The ID of the voice channel this connection manages."""
@@ -335,6 +400,11 @@ class VoiceConnection:
     def client(self) -> VoiceClient:
         """The controlling voice system client managing this connection."""
         return self._client
+
+    @property
+    def config(self) -> Config:
+        """The configuration of this connection."""
+        return self._config
 
     async def disconnect(self) -> None:
         """
@@ -349,6 +419,21 @@ class VoiceConnection:
         return self._guild_id
 
     @property
+    def is_deaf(self) -> bool:
+        """If the bot deafened itself, so it doesn't receive any audio."""
+        return self._deaf
+
+    @property
+    def is_mute(self) -> bool:
+        """If the bot muted itself, so nobody hears its audio."""
+        return self._mute
+
+    @property
+    def is_suppressed(self) -> bool:
+        """If nobody hears the bot, since it's in the audience of a Stage channel or isn't allowed to speak."""
+        return self._is_suppressed
+
+    @property
     def latency(self) -> float | None:
         """The heartbeat latency of the voice gateway connection, if connected."""
         return self._gateway._latency
@@ -360,10 +445,59 @@ class VoiceConnection:
         metadata: VoiceChannelMetadata | None = self._client._cache.get_channel_metadata(self._channel_id)
         return MappingProxyType(metadata.members if metadata else {})
 
+    async def move(
+        self,
+        channel_id: hikari.Snowflakeish,
+        *,
+        mute: bool | None = None,
+        deaf: bool | None = None,
+    ) -> None:
+        """
+        Move to another voice channel in the same guild. Audio keeps playing, and the queue stays the same.
+
+        Parameters
+        ----------
+        channel_id : hikari.Snowflakeish
+            The ID of the voice channel to move to.
+        mute : bool | None
+            If the bot should be muted. If not provided, this stays the same.
+        deaf : bool | None
+            If the bot should be deafened. If not provided, this stays the same.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed, including before the bot is moved.
+        GatewayError
+            If Discord doesn't move the bot in time, like when it isn't allowed to join the channel.
+        TypeError
+            - If `channel_id` is not `hikari.Snowflakeish`.
+            - If `mute` or `deaf` are not `bool`.
+        """
+
+        await self._client.move(channel_id, guild_id=self._guild_id, mute=mute, deaf=deaf)
+
     @property
     def player(self) -> AudioPlayer:
         """The audio player responsible for managing all audio playback."""
         return self._player
+
+    async def request_to_speak(self) -> None:
+        """
+        Raise the bot's hand in a Stage channel, so that a moderator can make it a speaker.
+        `is_suppressed` becomes `False` once they do.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        hikari.BadRequestError
+            If this isn't a Stage channel.
+        hikari.ForbiddenError
+            If the bot doesn't have the `REQUEST_TO_SPEAK` permission.
+        """
+
+        await self.__update_stage(request_to_speak=True)
 
     def set_config(self, config: Config) -> None:
         """
@@ -383,3 +517,50 @@ class VoiceConnection:
 
         verify_type(config, Config, "config")
         self._config = config
+
+    async def set_deaf(self, deaf: bool) -> None:
+        """
+        Deafen or undeafen the bot.
+
+        Parameters
+        ----------
+        deaf : bool
+            If the bot should be deafened.
+            It has to hear others to `record` them.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        TypeError
+            If `deaf` is not `bool`.
+        """
+
+        verify_type(deaf, bool, "deaf")
+        await self.__update_voice_state(self._mute, deaf)
+
+    async def set_mute(self, mute: bool) -> None:
+        """
+        Mute or unmute the bot.
+        Audio keeps playing while it's muted, but nobody hears it.
+
+        Parameters
+        ----------
+        mute : bool
+            If the bot should be muted.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        TypeError
+            If `mute` is not `bool`.
+        """
+
+        verify_type(mute, bool, "mute")
+        await self.__update_voice_state(mute, self._deaf)
+
+    @property
+    def state(self) -> ConnectionState:
+        """The state of this connection, which is `CONNECTING` while it recovers from an interruption."""
+        return self._state

@@ -125,6 +125,7 @@ class VoiceClient:
                 return
 
             connection._session_id = event.state.session_id
+            connection._is_suppressed = event.state.is_suppressed
 
             if event.state.channel_id != connection._channel_id:
                 self.__follow(connection, event.state.channel_id)
@@ -193,6 +194,7 @@ class VoiceClient:
                 server_update.token,
             )
             connection._mute, connection._deaf = mute, deaf
+            connection._is_suppressed = state_update.state.is_suppressed
             await connection._connect()
 
             self._connections[guild_id] = connection
@@ -227,6 +229,7 @@ class VoiceClient:
             return
 
         connection: VoiceConnection = self._connections.pop(guild_id)
+        connection._moved.set()
         del self._connectionsr[connection.channel_id]
 
         await self.__teardown(guild_id, connection._channel_id, connection, leave=leave)
@@ -250,6 +253,7 @@ class VoiceClient:
         del self._connectionsr[old_channel_id]
         self._connectionsr[channel_id] = guild_id
         connection._channel_id = channel_id
+        connection._moved.set()
 
         logger.info(f"Moved to another voice channel: GuildID={guild_id}, NewChannelID={channel_id}, OldChannelID={old_channel_id}")
 
@@ -375,7 +379,8 @@ class VoiceClient:
         )
 
         try:
-            await asyncio.wait_for(connection._new_server.wait(), 3.0)
+            async with asyncio.timeout(3.0):
+                await connection._new_server.wait()
         except TimeoutError as e:
             error: str = "Voice server update timed out"
             raise GatewayError(error) from e
@@ -596,7 +601,8 @@ class VoiceClient:
         deaf: bool | None = None,
     ) -> VoiceConnection:
         """
-        Move to another voice channel (disconnect from old, connect to new).
+        Move to another voice channel.
+        Audio keeps playing, and the queue stays the same.
 
         Parameters
         ----------
@@ -620,15 +626,15 @@ class VoiceClient:
         Returns
         -------
         VoiceConnection
-            Once fully connected, the active voice connection to this guild/new channel.
+            The same voice connection, once it's in the new channel.
 
         Raises
         ------
         ClientError
             - If the voice client isn't able to open new connections.
-            - If no active voice connection already exists.
+            - If no active voice connection already exists, or it's closed before the bot is moved.
         GatewayError
-            If Discord doesn't respond in time or the voice server can't be reached.
+            If Discord doesn't move the bot in time, like when it isn't allowed to join the channel.
         TypeError
             - If `new_channel_id`, `guild_id`, or `old_channel_id` are not `hikari.Snowflakeish`.
             - If `mute` or `deaf` are not `bool`.
@@ -666,17 +672,30 @@ class VoiceClient:
             error: str = "No active connection to the guild/channel exists"
             raise ClientError(error)
 
-        guild_id: hikari.Snowflake = connection.guild_id
+        channel_id: hikari.Snowflake = hikari.Snowflake(new_channel_id)
+        mute = connection._mute if mute is None else mute
+        deaf = connection._deaf if deaf is None else deaf
 
-        await self.__disconnect(guild_id, leave=False)
+        connection._moved.clear()
 
-        logger.info(
-            f"Moving voice channels: GuildID={guild_id}, NewChannelID={new_channel_id}, OldChannelID={connection.channel_id}"
-        )
+        if channel_id != connection._channel_id:
+            connection._moving_until = asyncio.get_running_loop().time() + 5.0
 
-        return await self.__start(
-            guild_id,
-            hikari.Snowflake(new_channel_id),
-            connection._mute if mute is None else mute,
-            connection._deaf if deaf is None else deaf,
-        )
+        await self._bot.update_voice_state(connection._guild_id, channel_id, self_mute=mute, self_deaf=deaf)
+
+        if channel_id != connection._channel_id:
+            try:
+                async with asyncio.timeout(3.0):
+                    await connection._moved.wait()
+            except TimeoutError as e:
+                connection._moving_until = 0.0
+
+                error: str = "Discord didn't move the bot, which may not be allowed to join that channel"
+                raise GatewayError(error) from e
+
+        if self._connections.get(connection._guild_id) is not connection:
+            error: str = "Disconnected before the bot was moved"
+            raise ClientError(error)
+
+        connection._mute, connection._deaf = mute, deaf
+        return connection

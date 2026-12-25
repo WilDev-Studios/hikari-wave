@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from aiohttp import web
+from concurrent.futures import Future
 from fakes import CHANNEL_ID, GUILD_ID, make_client, until
 from hikariwave.audio.ffmpeg import FFmpegPool
 from hikariwave.audio.source import AudioInput, AudioSource, URLAudioSource
 from hikariwave.audio.transcode import _threads, transcode
 from hikariwave.internal import download as download_module
+from hikariwave.internal import remote as remote_module
 from hikariwave.internal.remote import RemoteFile
 from test_download import DATA, FileServer
 from test_transcode import FakeStore, convert, make_wav
@@ -180,3 +182,32 @@ def test_stopping_a_silent_livestream(server):
     done = threading.Barrier(5, timeout=5)
     assert len([_threads.submit(done.wait).result for _ in range(4)]) == 4
     done.wait()
+
+def test_threads_end_when_the_bot_stops(monkeypatch):
+    errors = []
+
+    def never_answer(coroutine, loop):
+        coroutine.close()
+        return Future()
+
+    monkeypatch.setattr(remote_module.asyncio, "run_coroutine_threadsafe", never_answer)
+
+    async def run():
+        file = RemoteFile(AudioInput("https://example.com"), None)
+
+        def read():
+            for _ in range(2):
+                try:
+                    file.read(1)
+                except ValueError as e:
+                    errors.append(e)
+
+        thread = threading.Thread(target=read, daemon=True)
+        thread.start()
+        await asyncio.sleep(0.1)
+        return thread
+
+    thread = asyncio.run(run())
+    thread.join(5)
+    assert not thread.is_alive()
+    assert len(errors) == 2

@@ -91,7 +91,8 @@ class FFmpegProcess:
             self._process.terminate()
 
             try:
-                await asyncio.wait_for(self._process.wait(), 1.5)
+                async with asyncio.timeout(1.5):
+                    await self._process.wait()
             except TimeoutError as e:
                 log_exception(e)
 
@@ -218,7 +219,8 @@ class FFmpegWorker:
                 return
 
             try:
-                await asyncio.wait_for(process.wait(), 5.0)
+                async with asyncio.timeout(5.0):
+                    await process.wait()
             except TimeoutError as e:
                 log_exception(e)
                 process.kill()

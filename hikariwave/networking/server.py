@@ -229,7 +229,9 @@ class VoiceServer:
             self._udp.sendto(packet)
 
             try:
-                data: bytes = await asyncio.wait_for(future, 2.0)
+                async with asyncio.timeout(2.0):
+                    data: bytes = await future
+
                 break
             except (OSError, TimeoutError) as e:
                 log_exception(e)

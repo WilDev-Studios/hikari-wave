@@ -32,7 +32,7 @@ async def until(condition, *, timeout: float = 5.0) -> None:
             await asyncio.sleep(0.005)
 
 
-def make_state(user_id, channel_id, *, mute=False, deaf=False, session_id="session"):
+def make_state(user_id, channel_id, *, mute=False, deaf=False, session_id="session", suppressed=False):
     return SimpleNamespace(
         user_id=user_id,
         channel_id=channel_id,
@@ -42,6 +42,7 @@ def make_state(user_id, channel_id, *, mute=False, deaf=False, session_id="sessi
         is_self_muted=mute,
         is_guild_deafened=False,
         is_self_deafened=deaf,
+        is_suppressed=suppressed,
     )
 
 
@@ -173,6 +174,8 @@ class FakeBot(hikari.GatewayBot):
         self.events: list[hikari.Event] = []
         self.requested: list[int | None] = []
         self.shard_connected = True
+        self.allowed = True
+        self.voice_states: list[dict] = []
         self.members = {CHANNEL_ID: [MEMBER_ID], OTHER_CHANNEL_ID: []}
 
     @property
@@ -183,6 +186,13 @@ class FakeBot(hikari.GatewayBot):
 
     def get_me(self):
         return SimpleNamespace(id=BOT_ID)
+
+    @property
+    def rest(self):
+        async def edit_my_voice_state(guild, channel, **settings) -> None:
+            self.voice_states.append({"guild": guild, "channel": channel, **settings})
+
+        return SimpleNamespace(edit_my_voice_state=edit_my_voice_state)
 
     def subscribe(self, event_type, callback, **_) -> None:
         self.listeners[event_type].append(callback)
@@ -197,24 +207,27 @@ class FakeBot(hikari.GatewayBot):
         for callback in tuple(self.listeners[event_type]):
             await callback(event)
 
-    async def update_voice_state(self, guild, channel, **_) -> None:
+    async def update_voice_state(self, guild, channel, **settings) -> None:
         if not self.shard_connected:
             raise hikari.ComponentStateConflictError("shard is not connected")
 
         self.requested.append(channel)
+        self.voice_states.append(settings)
 
-        if channel is not None:
-            asyncio.get_running_loop().call_soon(
-                lambda: asyncio.ensure_future(self.send_server("wss://refreshed")),
-            )
+        async def answer() -> None:
+            await self.send_state(channel)
+            await self.send_server("wss://refreshed")
+
+        if channel is not None and self.allowed:
+            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(answer()))
 
     async def wait_for(self, event_type, *_, **__):
         await asyncio.sleep(0)
         return SimpleNamespace(endpoint="wss://first", token="token", state=make_state(BOT_ID, CHANNEL_ID))
 
-    async def send_state(self, channel_id, *, user_id=BOT_ID) -> None:
+    async def send_state(self, channel_id, *, user_id=BOT_ID, suppressed=False) -> None:
         await self.fire(hikari.VoiceStateUpdateEvent, SimpleNamespace(
-            guild_id=GUILD_ID, old_state=None, state=make_state(user_id, channel_id),
+            guild_id=GUILD_ID, old_state=None, state=make_state(user_id, channel_id, suppressed=suppressed),
         ))
 
     async def send_server(self, endpoint) -> None:
