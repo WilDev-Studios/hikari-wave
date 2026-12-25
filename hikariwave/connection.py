@@ -153,8 +153,10 @@ class VoiceConnection:
             break
 
         if not chosen_mode:
-            error: str = "No supported encryption method was found/implemented"
-            raise RuntimeError(error)
+            error: str = "Discord doesn't offer a supported encryption mode, so hikari-wave may need an update"
+            self._failure = ServerError(error)
+            self._ready.set()
+            return
 
         try:
             ip, port = await self._server.connect(payload.ip, payload.port, self._ssrc)
@@ -213,6 +215,9 @@ class VoiceConnection:
 
         if self._failure:
             error: str = "Could not connect to the voice server"
+            if str(self._failure):
+                error += f": {self._failure}"
+
             raise GatewayError(error) from self._failure
 
     async def __recover(self, resume: bool) -> bool:

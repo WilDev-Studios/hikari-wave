@@ -11,6 +11,7 @@ from hikariwave.networking.server import VoiceServer
 from types import SimpleNamespace
 
 import asyncio
+import fakes
 import hikari
 import pytest
 import struct
@@ -453,5 +454,17 @@ def test_unexpected_messages_are_skipped(server, message):
 
         await client.disconnect(guild_id=GUILD_ID)
         assert not connection._gateway._task_listen
+
+    asyncio.run(run())
+
+def test_unsupported_encryption_is_explained(server, monkeypatch):
+    monkeypatch.setattr(fakes, "ENCRYPTION_MODE", "unknown")
+
+    async def run():
+        client = await make_client()
+
+        async with asyncio.timeout(2.0):
+            with pytest.raises(GatewayError, match="supported encryption mode"):
+                await client.connect(GUILD_ID, CHANNEL_ID)
 
     asyncio.run(run())
