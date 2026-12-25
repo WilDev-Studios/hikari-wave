@@ -63,8 +63,8 @@ class VoiceConnection:
 
     __slots__ = (
         "_client", "_guild_id", "_channel_id", "_endpoint", "_session_id", "_token", "_config",
-        "_ready", "_failure", "_online", "_new_server", "_mute", "_deaf", "_server", "_gateway",
-        "_lock", "_state",
+        "_ready", "_failure", "_online", "_new_server", "_moved", "_mute", "_deaf", "_server",
+        "_gateway", "_lock", "_state",
         "_reports", "_report_task",
         "_ssrc", "_encryption_mode", "_decryption_mode", "_secret",
         "_player",
@@ -110,6 +110,7 @@ class VoiceConnection:
         self._failure: Exception | None = None
         self._online: asyncio.Event = asyncio.Event()
         self._new_server: asyncio.Event = asyncio.Event()
+        self._moved: asyncio.Event = asyncio.Event()
 
         self._mute: bool = False
         self._deaf: bool = False
@@ -359,6 +360,38 @@ class VoiceConnection:
 
         metadata: VoiceChannelMetadata | None = self._client._cache.get_channel_metadata(self._channel_id)
         return MappingProxyType(metadata.members if metadata else {})
+
+    async def move(
+        self,
+        channel_id: hikari.Snowflakeish,
+        *,
+        mute: bool | None = None,
+        deaf: bool | None = None,
+    ) -> None:
+        """
+        Move to another voice channel in the same guild. Audio keeps playing, and the queue stays the same.
+
+        Parameters
+        ----------
+        channel_id : hikari.Snowflakeish
+            The ID of the voice channel to move to.
+        mute : bool | None
+            If the bot should be muted. If not provided, this stays the same.
+        deaf : bool | None
+            If the bot should be deafened. If not provided, this stays the same.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed, including before the bot is moved.
+        GatewayError
+            If Discord doesn't move the bot in time, like when it isn't allowed to join the channel.
+        TypeError
+            - If `channel_id` is not `hikari.Snowflakeish`.
+            - If `mute` or `deaf` are not `bool`.
+        """
+
+        await self._client.move(channel_id, guild_id=self._guild_id, mute=mute, deaf=deaf)
 
     @property
     def player(self) -> AudioPlayer:
