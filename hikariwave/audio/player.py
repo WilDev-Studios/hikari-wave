@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from hikariwave.audio.source.base import AudioSource
 from hikariwave.audio.store import FrameStore
+from hikariwave.audio.transcode import UnsupportedAudioError, VolumeFilter, get_scale
 from hikariwave.event.events.audio import (
     AudioBeginEvent,
     AudioElapsedEvent,
@@ -18,6 +19,7 @@ from hikariwave.event.events.audio import (
 from hikariwave.event.types import AudioOrigin
 from hikariwave.config import validate_volume
 from hikariwave.internal.constants import Audio
+from hikariwave.internal.dev import log_exception
 from hikariwave.internal.result import (
     Result,
     ResultReason,
@@ -80,7 +82,7 @@ class AudioPlayer:
         "_connection", "_store",
         "_spare", "_preloaded", "_preload_encoders",
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
-        "_volume", "_priority",
+        "_volume", "_volume_filter", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
         "_queue", "_history", "_encoders", "_is_closed",
         "_event_pause",
@@ -115,6 +117,7 @@ class AudioPlayer:
         self._last_sent: float | None = None
 
         self._volume: float | int | str | None = None
+        self._volume_filter: VolumeFilter | None = None
         self._priority: bool = False
 
         self._state: AudioPlaybackState = AudioPlaybackState.IDLE
@@ -139,6 +142,26 @@ class AudioPlayer:
         while limit is not None and len(self._history) > limit:
             self._history.popleft()
 
+    def __adjust_volume(self, opus: bytes) -> bytes:
+        volume: float = get_scale(self._get_volume(self._current))
+
+        if self._volume_filter is None:
+            if VolumeFilter is None or volume == self._store._volume:
+                return opus
+
+            self._volume_filter = VolumeFilter(
+                bitrate=int((self._current.bitrate or self._connection._config.bitrate).removesuffix("k")) * 1000,
+                channels=self._current.channels or self._connection._config.channels,
+            )
+
+        self._volume_filter.volume = volume / self._store._volume
+
+        try:
+            return self._volume_filter.process(opus)
+        except UnsupportedAudioError as e:
+            log_exception(e)
+            return opus
+
     async def __drop_preload(self) -> None:
         for encoder in self._preload_encoders:
             encoder.cancel()
@@ -162,6 +185,12 @@ class AudioPlayer:
             self._timestamp,
             self._connection._ssrc,
         )
+
+    def _get_volume(self, source: AudioSource) -> float | int | str:
+        if source._volume is not None:
+            return source._volume
+
+        return self._volume if self._volume is not None else self._connection._config.volume
 
     def __invalid_reason(self) -> ResultReason:
         return {
@@ -234,7 +263,7 @@ class AudioPlayer:
             if start_time is None:
                 start_time = time.perf_counter() - (self._frames * frame_duration)
 
-            await self.__send_opus(opus)
+            await self.__send_opus(self.__adjust_volume(opus))
             self._frames += 1
 
             now: float    = time.perf_counter()
@@ -289,6 +318,7 @@ class AudioPlayer:
                 self._is_loading = True
                 self._is_rewinding = False
                 self._frames = 0
+                self._volume_filter = None
 
                 is_loaded: bool = queued is self._preloaded
                 if is_loaded:
@@ -822,7 +852,8 @@ class AudioPlayer:
         volume: float | int | str | None = None,
     ) -> None:
         """
-        Set the volume of the player.
+        Set the volume of the player, including for the current audio.
+        Sources with their own volume aren't affected.
 
         Parameters
         ----------

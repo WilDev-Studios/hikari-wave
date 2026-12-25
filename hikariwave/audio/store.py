@@ -39,7 +39,7 @@ class FrameStore:
     """
 
     __slots__ = (
-        "_connection", "_name", "_error",
+        "_connection", "_name", "_error", "_volume",
         "_live_buffer", "_generation", "_frames_per_second", "_memory_limit",
         "_frame_limit", "_space", "_is_disk",
         "_active_chunk", "_chunk_frame_limit", "_write_queue", "_disk_queue", "_backlog_frames",
@@ -62,6 +62,7 @@ class FrameStore:
         self._connection: VoiceConnection = connection
         self._name: str = name
         self._error: Exception | None = None
+        self._volume: float = 1.0
 
         self._live_buffer: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._generation: int = 0

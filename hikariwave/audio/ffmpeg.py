@@ -11,7 +11,11 @@ from hikariwave.audio.source import (
     AudioInput,
     AudioSource,
 )
-from hikariwave.audio.transcode import transcode
+from hikariwave.audio.transcode import (
+    VolumeFilter,
+    get_scale,
+    transcode,
+)
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.dev import log_exception
 from hikariwave.internal.download import DownloadRefusedError
@@ -144,11 +148,12 @@ class FFmpegWorker:
             bitrate: str = source._bitrate or connection._config.bitrate
             channels: int = source._channels or connection._config.channels
 
-            volume: float | str = connection._config.volume
-            if source._volume is not None:
-                volume = source._volume
-            elif connection._player._volume is not None:
-                volume = connection._player._volume
+            volume: float | str = connection._player._get_volume(source)
+
+            if VolumeFilter is not None and get_scale(volume) < 0.1:
+                volume = 1.0
+
+            store._volume = get_scale(volume)
 
             async def renew() -> AudioInput:
                 return await source.resolve(refresh=True)
