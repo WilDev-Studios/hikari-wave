@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSocket, FakeSource, make_client, make_state, until
+from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeBot, FakeSocket, FakeSource, make_client, make_state, until
 from hikariwave.client import VoiceClient
 from hikariwave.config import Config
 from hikariwave.internal.constants import Opcode
@@ -511,3 +511,14 @@ def test_guilds_and_channels_can_be_objects(server):
             await client.connect("1", CHANNEL_ID)
 
     asyncio.run(run())
+
+def test_missing_intent_is_explained():
+    VoiceClient._VoiceClient__instance = None
+    bot = FakeBot()
+    bot.intents = hikari.Intents.GUILDS
+
+    with pytest.raises(ClientError, match="GUILD_VOICE_STATES"):
+        VoiceClient(bot)
+
+    bot.intents |= hikari.Intents.GUILD_VOICE_STATES
+    VoiceClient(bot)

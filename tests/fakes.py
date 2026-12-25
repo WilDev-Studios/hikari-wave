@@ -168,6 +168,7 @@ class FakeVoiceServer:
 
 class FakeBot(hikari.GatewayBot):
     is_alive = False
+    intents = hikari.Intents.ALL_UNPRIVILEGED
 
     def __init__(self) -> None:
         self.listeners = defaultdict(list)

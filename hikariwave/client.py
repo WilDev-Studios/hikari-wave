@@ -83,11 +83,16 @@ class VoiceClient:
         Raises
         ------
         ClientError
-            If a voice client is already active in this process.
+            - If a voice client is already active in this process.
+            - If `bot` doesn't have the `GUILD_VOICE_STATES` intent.
         TypeError
             - If `bot` is not `hikari.GatewayBot`.
             - If provided, `config` is not `Config`.
         """
+
+        if not bot.intents & hikari.Intents.GUILD_VOICE_STATES:
+            error: str = "The bot needs the `GUILD_VOICE_STATES` intent to use voice"
+            raise ClientError(error)
 
         if VoiceClient.__instance is not None:
             error: str = "Only one voice client can be active per process"
