@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from aiohttp import web
+from aiohttp import ClientSession, web
 from contextlib import asynccontextmanager
 from hikariwave.audio.source import AudioInput
 from hikariwave.audio.transcode import transcode
 from hikariwave.internal import playlist as playlist_module
 from hikariwave.internal.download import DownloadRefusedError
 from hikariwave.internal.mpegts import TSDemuxer
-from hikariwave.internal.playlist import _find_variant, is_playlist
+from hikariwave.internal.playlist import _fetch, _find_variant, is_playlist
 from test_transcode import FakeStore, make_wav
 
 import asyncio
@@ -171,6 +171,45 @@ def test_refused_link_is_replaced(tmp_path):
     handled, frames = play(files)
     assert handled
     assert frames == pytest.approx(500, abs=12)
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("/ip/1%2c2/a%7Eb%3D/list.m3u8", "/ip/1%2c2/a%7Eb%3D/list.m3u8"),
+    ("/my radio/é.m3u8", "/my%20radio/%C3%A9.m3u8"),
+])
+def test_links_are_not_rewritten(path, expected):
+    async def run():
+        requests = []
+
+        async def handle(request):
+            requests.append(request.raw_path)
+            return web.Response(text="audio")
+
+        app = web.Application()
+        app.router.add_get("/{path:.*}", handle)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+
+        try:
+            async with ClientSession() as session:
+                data, url = await _fetch(session, f"http://127.0.0.1:{runner.addresses[0][1]}{path}", None)
+        finally:
+            await runner.cleanup()
+
+        assert data == b"audio"
+        assert requests == [expected]
+        assert url.endswith(expected)
+
+    asyncio.run(run())
+
+
+@needs_ffmpeg
+def test_refused_stream_is_given_up_quickly(tmp_path):
+    make_stream(tmp_path, *TS, "-c:a", "aac")
+    files = PlaylistServer(tmp_path, live=True, missing=[f"list{number}.ts" for number in range(12)])
+    assert play(files) == (False, 0)
+    assert sum(name.endswith(".ts") for name in files.requests) == 3
 
 
 @needs_ffmpeg

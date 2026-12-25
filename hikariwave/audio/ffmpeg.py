@@ -55,12 +55,17 @@ class FFmpegProcess:
             The internal, active process.
         """
 
-        self._process = await asyncio.create_subprocess_exec(
-            *args,
-            stdin=asyncio.subprocess.PIPE if stdin else None,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        try:
+            self._process = await asyncio.create_subprocess_exec(
+                *args,
+                stdin=asyncio.subprocess.PIPE if stdin else None,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError as e:
+            error: str = "This audio needs FFmpeg, which isn't installed or couldn't be found"
+            raise FileNotFoundError(error) from e
+
         return self._process
 
     async def terminate(self) -> None:
@@ -410,7 +415,11 @@ class FFmpegPool:
                 raise
             except Exception as e:
                 log_exception(e)
-                logger.exception("FFmpeg worker crashed")
+
+                if isinstance(e, FileNotFoundError):
+                    logger.error(e)
+                else:
+                    logger.exception("FFmpeg worker crashed")
 
                 if generation == connection._player._store._generation:
                     connection._player._error = e

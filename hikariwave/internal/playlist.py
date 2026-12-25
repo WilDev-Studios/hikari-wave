@@ -3,17 +3,17 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from hikariwave.internal.dev import log_exception
+from hikariwave.internal.download import TIMEOUT, DownloadError, DownloadRefusedError, download
+from hikariwave.internal.mpegts import SYNC_BYTE, TSDemuxer
 from urllib.parse import urljoin
+from yarl import URL
+
 import aiohttp
 import asyncio
 import logging
 import re
 import time
-
-from hikariwave.internal.dev import log_exception
-from hikariwave.internal.download import TIMEOUT, DownloadError, DownloadRefusedError, download
-from hikariwave.internal.mpegts import SYNC_BYTE, TSDemuxer
-
 
 __all__ = ()
 
@@ -21,6 +21,7 @@ logger: logging.Logger = logging.getLogger("wave.playlist")
 
 LIVE_PARTS: int = 3
 MAX_FAILURES: int = 5
+MAX_FIRST_FAILURES: int = 2
 MAX_PART_SIZE: int = 64 * 1024 * 1024
 MAX_STALL: float = 60.0
 RETRY_DELAY: float = 0.5
@@ -143,8 +144,13 @@ class _Reader:
 
         return audio
 
+def _get_exact(url: str) -> URL:
+    """Keep `aiohttp` from rewriting the link, since YouTube refuses every part of a livestream if its playlist's was."""
+
+    return URL(url, encoded=re.fullmatch(r"[!-~]+", url) is not None)
+
 async def _fetch(session: aiohttp.ClientSession, url: str, headers: Mapping[str, str] | None) -> tuple[bytes, str]:
-    async with session.get(url, headers=headers) as response:
+    async with session.get(_get_exact(url), headers=headers) as response:
         if response.status in (401, 403, 404, 410):
             error: str = f"Server refused a part of the livestream (status {response.status})"
             raise DownloadRefusedError(error)
@@ -192,7 +198,7 @@ async def follow_playlist(
 
     timeout: aiohttp.ClientTimeout = aiohttp.ClientTimeout(total=None, sock_connect=TIMEOUT, sock_read=TIMEOUT)
 
-    async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
+    async with aiohttp.ClientSession(timeout=timeout, trust_env=True, requote_redirect_url=False) as session:
         try:
             data, base = await _fetch(session, url, headers)
             text: str = data.decode("utf-8-sig", errors="replace")
@@ -229,6 +235,7 @@ async def _follow_parts(
     renew: Callable[[], Awaitable[tuple[str, Mapping[str, str] | None]]] | None,
 ) -> AsyncIterator[bytes]:
     failures: int = 0
+    has_played: bool = False
     header: str | None = None
     reader: _Reader = _Reader()
     updated: float = time.monotonic()
@@ -251,6 +258,7 @@ async def _follow_parts(
                 data, _ = await _fetch(session, playlist.parts[number - playlist.first], headers)
                 number += 1
                 failures = 0
+                has_played = True
                 updated = time.monotonic()
 
                 if audio := reader.read(data):
@@ -272,7 +280,7 @@ async def _follow_parts(
             log_exception(e)
             failures += 1
 
-            if failures > MAX_FAILURES:
+            if failures > (MAX_FAILURES if has_played else MAX_FIRST_FAILURES):
                 error: str = "Livestream stopped working"
                 raise DownloadError(error) from e
 
