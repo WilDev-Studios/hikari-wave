@@ -28,8 +28,8 @@ class SlowerFFmpeg(FakeFFmpeg):
             generation = store._generation
 
             for number in range(source.frames):
-                if number >= 200:
-                    await asyncio.sleep(0.001)
+                if number >= 200 and number % 40 == 0:
+                    await asyncio.sleep(0.02)
 
                 if not await store.store_frame(number.to_bytes(4, "big"), generation):
                     return
