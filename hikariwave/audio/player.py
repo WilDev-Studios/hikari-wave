@@ -80,7 +80,7 @@ class AudioPlayer:
         "_connection", "_store",
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_priority",
-        "_state", "_is_loading", "_player_task",
+        "_state", "_is_loading", "_is_rewinding", "_player_task",
         "_queue", "_history", "_encoders", "_error",
         "_event_pause",
         "_lock",
@@ -114,6 +114,7 @@ class AudioPlayer:
 
         self._state: AudioPlaybackState = AudioPlaybackState.IDLE
         self._is_loading: bool = False
+        self._is_rewinding: bool = False
         self._player_task: asyncio.Task[None] | None = None
 
         self._queue: deque[QueuedAudio] = deque()
@@ -269,6 +270,7 @@ class AudioPlayer:
                 self._current = queued.audio
                 self._state = AudioPlaybackState.BUFFERING if self._event_pause.is_set() else AudioPlaybackState.PAUSED
                 self._is_loading = True
+                self._is_rewinding = False
                 await self._store.clear()
                 self._error = None
                 self._frames = 0
@@ -278,8 +280,10 @@ class AudioPlayer:
                     continue
 
                 finished: AudioSource = self._current
-                self.__add_history(finished)
                 self._current = None
+
+                if not self._is_rewinding:
+                    self.__add_history(finished)
 
                 await self.__send_silence()
                 await self._connection._gateway.set_speaking(False)
@@ -607,6 +611,11 @@ class AudioPlayer:
                 return Result.failed(ResultReason.EMPTY_HISTORY)
 
             last_track: AudioSource = self._history.pop()
+
+            if self._current is not None and self._state in ACTIVE:
+                self._queue.appendleft(QueuedAudio(self._current, AudioOrigin.QUEUE))
+                self._is_rewinding = True
+
             self._queue.appendleft(QueuedAudio(last_track, AudioOrigin.HISTORY))
 
             if self._state in ACTIVE:
