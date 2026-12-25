@@ -22,6 +22,8 @@ class Audio:
     """Sampling rate."""
     SAMPLES_PER_FRAME: int = int(SAMPLING_RATE / 1000 * FRAME_LENGTH)
     """Amount of samples per Opus frame."""
+    SILENCE: bytes = b"\xF8\xFF\xFE"
+    """An Opus frame of silence."""
 
 class CloseCode(IntEnum):
     """Collection of a voice close event codes."""
