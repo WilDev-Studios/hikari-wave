@@ -17,7 +17,10 @@ if TYPE_CHECKING:
 
 __all__ = ()
 
+
 logger: logging.Logger = logging.getLogger("wave.dave")
+
+ENCRYPTED_MARKER: bytes = b"\xfa\xfa"
 
 TransitionID: TypeAlias = int
 ProtocolVersion: TypeAlias = int
@@ -210,11 +213,12 @@ class DAVEManager:
         Returns
         -------
         bytes | None
-            The decrypted packet - `None` if `DAVE` not ready.
+            The decrypted packet - `None` if it can't be decrypted (yet).
         """
 
         if not self.ready:
-            return packet
+            is_encrypted: bool = self._protocol_version > 0 and packet.endswith(ENCRYPTED_MARKER)
+            return None if is_encrypted else packet
 
         try:
             return self._session.decrypt(user_id, davey.MediaType.audio, packet)

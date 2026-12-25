@@ -91,7 +91,7 @@ class VoiceGateway:
         "_websocket", "_dave",
         "_task_heartbeat", "_task_listen", "_callbacks",
         "_heartbeat_sent", "_heartbeat_ack",
-        "_latency",
+        "_latency", "_user_ids",
     )
 
     def __init__(self, connection: VoiceConnection) -> None:
@@ -120,6 +120,8 @@ class VoiceGateway:
         self._heartbeat_sent: float = 0.0
         self._heartbeat_ack: float = 0.0
         self._latency: float | None = None
+
+        self._user_ids: set[int] = set()
 
     async def __callback(self, opcode: Opcode, payload: GatewayPayload) -> None:
         if opcode not in self._callbacks:
@@ -185,7 +187,7 @@ class VoiceGateway:
                             user_id: hikari.Snowflake = hikari.Snowflake(payload_json.get("user_id"))
                             ssrc: int = payload_json.get("ssrc")
 
-                            self._connection._client._cache.set_member_ssrc(user_id, ssrc)
+                            self._connection._server._speakers[ssrc] = user_id
                         case Opcode.HEARTBEAT_ACK:
                             self._heartbeat_ack = time.time()
                             self._latency = self._heartbeat_ack - self._heartbeat_sent
@@ -195,8 +197,10 @@ class VoiceGateway:
                             logger.debug(f"Voice gateway session resumed: Session={self._connection._session_id}")
 
                             await self.__callback(Opcode.RESUMED, GatewayPayload())
-                        case Opcode.CLIENTS_CONNECT:...
-                        case Opcode.CLIENT_DISCONNECT:...
+                        case Opcode.CLIENTS_CONNECT:
+                            self._user_ids.update(int(user_id) for user_id in payload_json.get("user_ids", ()))
+                        case Opcode.CLIENT_DISCONNECT:
+                            self._user_ids.discard(int(payload_json.get("user_id", 0)))
                         case Opcode.DAVE_PREPARE_TRANSITION:
                             await self._dave.handle_prepare_transition(
                                 payload_json.get("transition_id"),
@@ -222,7 +226,11 @@ class VoiceGateway:
                         case Opcode.DAVE_MLS_PROPOSALS:
                             await self._dave.handle_proposals(
                                 payload_bytes,
-                                [int(id) for id in self._connection._client._cache.get_channel_member_ids(self._connection._channel_id)],
+                                [int(user_id) for user_id in {
+                                    *self._user_ids,
+                                    *self._connection.members,
+                                    self._connection._client._bot_id,
+                                }],
                             )
                         case Opcode.DAVE_MLS_ANNOUNCE_COMMIT_TRANSITION:
                             await self._dave.handle_commit(payload_bytes)
@@ -261,6 +269,7 @@ class VoiceGateway:
 
         if resume_from is None:
             self._dave = DAVEManager(self)
+            self._user_ids.clear()
         else:
             self._sequence = resume_from
 

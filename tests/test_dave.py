@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fakes import BOT_ID, CHANNEL_ID, GUILD_ID, MEMBER_ID, make_client, until
 from hikariwave.internal import dave as dave_module
 from hikariwave.internal.constants import Opcode
 from hikariwave.internal.dave import DAVEManager
@@ -192,5 +193,39 @@ def test_calls_without_dave_are_untouched():
         await harness.welcome(8)
         await harness.dave.handle_execute_transition(8)
         assert harness.dave.encrypt_opus(b"a") == b"E1:a"
+
+    asyncio.run(run())
+
+def test_discord_says_who_is_in_the_call(server):
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        expected = []
+
+        async def handle_proposals(_, user_ids):
+            expected.append(set(user_ids))
+
+        connection._gateway._dave = SimpleNamespace(handle_proposals=handle_proposals)
+        proposals = struct.pack(">HB", 1, Opcode.DAVE_MLS_PROPOSALS)
+
+        server.socket.say(Opcode.CLIENTS_CONNECT, {"user_ids": ["60", "61"]})
+        server.socket.incoming.put_nowait(proposals)
+        server.socket.say(Opcode.CLIENT_DISCONNECT, {"user_id": "61"})
+        server.socket.incoming.put_nowait(proposals)
+        await until(lambda: len(expected) == 2)
+
+        assert expected == [{BOT_ID, MEMBER_ID, 60, 61}, {BOT_ID, MEMBER_ID, 60}]
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
+
+def test_encrypted_speech_is_never_returned():
+    async def run():
+        harness = Harness()
+        assert harness.dave.decrypt(5, b"opus\xfa\xfa") == b"opus\xfa\xfa"
+
+        await harness.dave.initialize_session(1)
+        assert harness.dave.decrypt(5, b"opus\xfa\xfa") is None
+        assert harness.dave.decrypt(5, b"opus") == b"opus"
 
     asyncio.run(run())

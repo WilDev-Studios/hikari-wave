@@ -354,7 +354,7 @@ class VoiceClient:
             members[state.user_id] = state.member
             self._cache.set_member_channel(state.user_id, channel_id)
 
-        self._cache.set_channel_metadata(channel_id, VoiceChannelMetadata(set(), guild_id, channel_id, members))
+        self._cache.set_channel_metadata(channel_id, VoiceChannelMetadata(guild_id, channel_id, members))
 
     def __untrack_channel(self, channel_id: hikari.Snowflake) -> None:
         metadata: VoiceChannelMetadata | None = self._cache.delete_channel_metadata(channel_id)
@@ -363,7 +363,6 @@ class VoiceClient:
 
         for member_id in metadata.members.keys():
             self._cache.delete_member(member_id)
-            self._cache.delete_ssrc(member_id)
 
     async def _connection_lost(self, connection: VoiceConnection) -> None:
         if self._connections.get(connection._guild_id) is not connection:

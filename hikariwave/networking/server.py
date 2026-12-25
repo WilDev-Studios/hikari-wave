@@ -15,10 +15,6 @@ from typing import TypeAlias, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from hikariwave.client import VoiceConnection
-    from hikariwave.impl.cache import (
-        Cache,
-        VoiceChannelMetadata,
-    )
 
 import asyncio
 import hikari
@@ -182,6 +178,7 @@ class VoiceServer:
         "_stats",
         "_warned",
         "_buffers",
+        "_speakers",
     )
 
     def __init__(
@@ -212,6 +209,7 @@ class VoiceServer:
         self._warned: dict[tuple[SSRC, VoiceWarningType], float] = {}
 
         self._buffers: dict[SSRC, dict[int, tuple[int, bytes]]] = {}
+        self._speakers: dict[SSRC, hikari.Snowflake] = {}
 
     async def _discover_ip(self) -> tuple[str, int]:
         ATTEMPTS: int = 5
@@ -261,10 +259,7 @@ class VoiceServer:
 
     def _emit_speech(self, ssrc: SSRC) -> None:
         opus: list[bytes] = _join_packets(self._buffers.pop(ssrc, {}))
-        cache: Cache = self._connection._client._cache
-
-        channel: VoiceChannelMetadata | None = cache.get_channel_metadata(self._connection._channel_id)
-        member: hikari.Member | None = channel.members.get(cache.get_ssrc_member(ssrc)) if channel else None
+        member: hikari.Member | None = self._get_speaker(ssrc)
 
         if not opus or not member:
             return
@@ -276,6 +271,9 @@ class VoiceServer:
             member=member,
             opus=opus,
         )
+
+    def _get_speaker(self, ssrc: SSRC) -> hikari.Member | None:
+        return self._connection.members.get(self._speakers.get(ssrc))
 
     async def _keep_alive(self) -> None:
         counter: int = 0
@@ -294,7 +292,8 @@ class VoiceServer:
         timestamp: int = struct.unpack_from(">I", data, 4)[0]
         ssrc: int = struct.unpack_from(">I", data, 8)[0]
 
-        if not self._connection._client._cache.check_ssrc_connected(ssrc):
+        member: hikari.Member | None = self._get_speaker(ssrc)
+        if not member:
             return
 
         if self._connection._config._record and seq not in self._buffers.get(ssrc, ()):
@@ -304,8 +303,9 @@ class VoiceServer:
                 log_exception(e)
                 return
 
-            if self._connection._gateway._dave.ready:
-                opus = self._connection._gateway._dave.decrypt(self._connection._client._cache.get_ssrc_member(ssrc), opus)
+            opus = self._connection._gateway._dave.decrypt(member.id, opus)
+            if opus is None:
+                return
 
             if opus is None:
                 return
@@ -330,20 +330,12 @@ class VoiceServer:
         if not is_new:
             return
 
-        user_id: hikari.Snowflake = self._connection._client._cache.get_ssrc_member(ssrc)
-        channel_id: hikari.Snowflake = self._connection._client._cache.get_member_channel(user_id)
-
-        channel: VoiceChannelMetadata = self._connection._client._cache.get_channel_metadata(channel_id)
-        guild: hikari.Snowflake = channel.guild_id
-
         self._connection._client._event_factory.emit(
             MemberStartSpeakingEvent,
-            channel_id=channel_id,
-            guild_id=guild,
-            member=channel.members[user_id],
+            channel_id=self._connection._channel_id,
+            guild_id=self._connection._guild_id,
+            member=member,
         )
-
-        channel.active.add(user_id)
 
     def _warn(self, ssrc: SSRC, type_: VoiceWarningType, details: float, now: float) -> None:
         last: float | None = self._warned.get((ssrc, type_))
@@ -373,23 +365,15 @@ class VoiceServer:
                     del self._last_audio[ssrc]
                     self._stats.pop(ssrc, None)
 
-                    try:
-                        user_id: hikari.Snowflake = self._connection._client._cache.get_ssrc_member(ssrc)
-                        channel_id: hikari.Snowflake = self._connection._client._cache.get_member_channel(user_id)
-
-                        channel: VoiceChannelMetadata = self._connection._client._cache.get_channel_metadata(channel_id)
-                        guild: hikari.Snowflake = channel.guild_id
-                        member: hikari.Member = channel.members[user_id]
-
-                        channel.active.remove(user_id)
-                    except Exception:
+                    member: hikari.Member | None = self._get_speaker(ssrc)
+                    if not member:
                         self._buffers.pop(ssrc, None)
                         continue
 
                     self._connection._client._event_factory.emit(
                         MemberStopSpeakingEvent,
-                        channel_id=channel_id,
-                        guild_id=guild,
+                        channel_id=self._connection._channel_id,
+                        guild_id=self._connection._guild_id,
                         member=member,
                     )
                     self._emit_speech(ssrc)
@@ -463,6 +447,7 @@ class VoiceServer:
         self._last_audio.clear()
         self._stats.clear()
         self._buffers.clear()
+        self._speakers.clear()
         self._warned.clear()
 
         if self._udp:
