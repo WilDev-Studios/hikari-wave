@@ -522,3 +522,19 @@ def test_missing_intent_is_explained():
 
     bot.intents |= hikari.Intents.GUILD_VOICE_STATES
     VoiceClient(bot)
+
+def test_connecting_too_early_or_late_is_explained(server):
+    async def run():
+        VoiceClient._VoiceClient__instance = None
+        client = VoiceClient(FakeBot())
+
+        with pytest.raises(ClientError, match="hasn't started yet"):
+            await client.connect(GUILD_ID, CHANNEL_ID)
+
+        await client._bot.fire(hikari.StartedEvent)
+        await client.close()
+
+        with pytest.raises(ClientError, match="closed"):
+            await client.connect(GUILD_ID, CHANNEL_ID)
+
+    asyncio.run(run())

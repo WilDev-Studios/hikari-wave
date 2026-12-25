@@ -392,6 +392,17 @@ class VoiceClient:
             error: str = "Voice server update timed out"
             raise GatewayError(error) from e
 
+    def __require_started(self) -> None:
+        if self._accepting:
+            return
+
+        if self._bot_id is None:
+            error: str = "The bot hasn't started yet. Connect once it has, like in a `hikari.StartedEvent` listener"
+        else:
+            error: str = "This voice client is closed"
+
+        raise ClientError(error)
+
     @property
     def bot(self) -> hikari.GatewayBot:
         """The linked `hikari`-based gateway application."""
@@ -459,7 +470,7 @@ class VoiceClient:
         Raises
         ------
         ClientError
-            - If the voice client isn't able to open new connections.
+            - If the bot hasn't started yet, or the voice client is closed.
             - If an active connection to this guild/channel already exists.
         GatewayError
             If Discord doesn't respond in time or the voice server can't be reached.
@@ -468,9 +479,7 @@ class VoiceClient:
             - If `mute` or `deaf` are not `bool`.
         """
 
-        if not self._accepting:
-            error: str = "The voice client isn't able to open new connections currently"
-            raise ClientError(error)
+        self.__require_started()
 
         guild_id: hikari.Snowflake = to_snowflake(guild_id, "guild_id")
         channel_id: hikari.Snowflake = to_snowflake(channel_id, "channel_id")
@@ -631,7 +640,7 @@ class VoiceClient:
         Raises
         ------
         ClientError
-            - If the voice client isn't able to open new connections.
+            - If the bot hasn't started yet, or the voice client is closed.
             - If no active voice connection already exists, or it's closed before the bot is moved.
         GatewayError
             If Discord doesn't move the bot in time, like when it isn't allowed to join the channel.
@@ -642,9 +651,7 @@ class VoiceClient:
             If neither of `guild_id` nor `old_channel_id` are provided.
         """
 
-        if not self._accepting:
-            error: str = "The voice client isn't able to open new connections currently"
-            raise ClientError(error)
+        self.__require_started()
 
         if guild_id is None and old_channel_id is None:
             error: str = "A guild ID or old channel ID must be provided"
