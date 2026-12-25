@@ -1,6 +1,7 @@
 from hikariwave.audio.player import (
     AudioPlaybackState,
     AudioPlayer,
+    LoopMode,
     QueuedAudio,
 )
 from hikariwave.audio.source import (
@@ -19,6 +20,7 @@ __all__ = (
     "AudioSource",
     "BufferAudioSource",
     "FileAudioSource",
+    "LoopMode",
     "QueuedAudio",
     "URLAudioSource",
     "YouTubeAudioSource",

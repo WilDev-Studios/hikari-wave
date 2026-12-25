@@ -140,6 +140,11 @@ class AudioSource:
         return self._duration
 
     @property
+    def is_live(self) -> bool:
+        """If this source is a livestream, as far as is known."""
+        return False
+
+    @property
     def name(self) -> str | None:
         """If provided, the name assigned to this source for display purposes."""
         return self._name

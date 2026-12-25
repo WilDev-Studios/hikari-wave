@@ -16,6 +16,8 @@ class AudioOrigin(IntEnum):
     """Audio playing from a direct call, i.e. `play()`."""
     QUEUE   = 2
     """Audio playing from player queue."""
+    LOOP    = 3
+    """Audio playing again, because of the player's loop mode."""
 
 class VoiceWarningType(IntEnum):
     """A type of voice warning."""

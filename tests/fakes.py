@@ -51,6 +51,7 @@ class FakeSource(AudioSource):
     def __init__(self, frames: int = 100_000) -> None:
         self.frames = frames
         self._volume = None
+        self._duration = None
 
 
 class FakeFFmpeg:
