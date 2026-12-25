@@ -27,7 +27,7 @@ No separate software. No complex setup. Just voice.
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Help/Contact](#help-and-contact)
-- [Versioning/Stability Policy](#versioning-stability-policy)
+- [Versioning/Stability Policy](#versioning--stability-policy)
 
 ## Features
 
@@ -45,7 +45,8 @@ No separate software. No complex setup. Just voice.
 pip install hikari-wave
 ```
 
-Ensure [FFmpeg](https://ffmpeg.org/download.html) is installed and available in your system `PATH`.
+On Windows and Linux (64-bit), that's all you need for every [supported format](#supported-formats).
+On macOS, or for other formats, also install [FFmpeg](https://ffmpeg.org/download.html).
 
 ### YouTube Support
 
@@ -87,17 +88,20 @@ That's it.
 - [X] Voice connect / disconnect
 - [X] Audio playback
 - [X] Move, reconnect, resume
-- [X] Player utilities (queue, shuffle, next/previous, volume, etc.)
+- [X] Player utilities (queue, loop, shuffle, seek, next/previous, live volume, etc.)
+- [X] Recording speech
+- [X] Stage channels
 - Audio Sources:
     - [X] Files
-    - [X] URLs
+    - [X] URLs, including web radio and livestreams
     - [X] In-memory buffers
-    - [X] YouTube
+    - [X] YouTube, including livestreams
+    - [X] Your own
 - [X] Discord Audio/Video End-to-End Encryption (`DAVE`)
 
 ## Supported Formats
 
-MP3, AAC-LC (including M2A), FLAC, WAV, Ogg (Opus/Vorbis), and WebM (Opus/Vorbis).
+MP3, AAC-LC (including M4A), FLAC, WAV, Ogg (Opus/Vorbis), and WebM (Opus/Vorbis).
 
 Other formats may work through FFmpeg, but aren't guaranteed and may stop working in any release.
 
