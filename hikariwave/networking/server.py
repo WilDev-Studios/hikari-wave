@@ -303,8 +303,9 @@ class VoiceServer:
                 log_exception(e)
                 return
 
-            if self._connection._gateway._dave.ready:
-                opus = self._connection._gateway._dave.decrypt(member.id, opus)
+            opus = self._connection._gateway._dave.decrypt(member.id, opus)
+            if opus is None:
+                return
 
             if opus is None:
                 return

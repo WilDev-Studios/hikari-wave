@@ -218,3 +218,14 @@ def test_discord_says_who_is_in_the_call(server):
         await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
+
+def test_encrypted_speech_is_never_returned():
+    async def run():
+        harness = Harness()
+        assert harness.dave.decrypt(5, b"opus\xfa\xfa") == b"opus\xfa\xfa"
+
+        await harness.dave.initialize_session(1)
+        assert harness.dave.decrypt(5, b"opus\xfa\xfa") is None
+        assert harness.dave.decrypt(5, b"opus") == b"opus"
+
+    asyncio.run(run())
