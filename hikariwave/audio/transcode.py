@@ -40,9 +40,10 @@ logger: logging.Logger = logging.getLogger("wave.transcode")
 BATCH_SIZE: int = 50
 
 _threads: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=64, thread_name_prefix="wave-transcode")
+_live_threads: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=2048, thread_name_prefix="wave-live")
 
-async def _run(function: Callable[..., Any], *args: Any) -> Any:
-    return await asyncio.get_running_loop().run_in_executor(_threads, function, *args)
+async def _run(function: Callable[..., Any], *args: Any, live: bool = False) -> Any:
+    return await asyncio.get_running_loop().run_in_executor(_live_threads if live else _threads, function, *args)
 
 def get_scale(volume: float | str) -> float:
     if isinstance(volume, str):
@@ -64,9 +65,11 @@ async def _store_packets(
 ) -> bool:
     encoder = await _run(lambda: Encoder(file, **settings))
     stored: bool = False
+    live: bool = False
 
     try:
-        while packets := await _run(encoder.read, BATCH_SIZE):
+        while packets := await _run(encoder.read, BATCH_SIZE, live=live):
+            live = isinstance(file, RemoteFile) and not file.can_seek
             for packet in packets:
                 if not await store.store_frame(packet, generation):
                     return True
