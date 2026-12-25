@@ -17,10 +17,12 @@ class SlowFFmpeg(FakeFFmpeg):
     def __init__(self) -> None:
         self.ready = asyncio.Event()
 
-    async def submit(self, source, connection) -> None:
+    async def submit(self, source, store) -> None:
+        connection = store._connection
+
         async def encode() -> None:
             await self.ready.wait()
-            await FakeFFmpeg.submit(self, source, connection)
+            await FakeFFmpeg.submit(self, source, store)
 
         task = connection._client._tasks.create(encode(), name="slow-ffmpeg")
         connection._player._encoders.add(task)
@@ -104,9 +106,9 @@ def test_stopping_loading_audio_sends_no_events(server):
 
 def test_stalled_audio_can_be_skipped(server):
     class StalledFFmpeg(FakeFFmpeg):
-        async def submit(self, source, connection) -> None:
+        async def submit(self, source, store) -> None:
             for _ in range(10):
-                await connection._player._store.store_frame(b"audio", connection._player._store._generation)
+                await store.store_frame(b"audio", store._generation)
 
     async def test(player, bot):
         player.connection.client._ffmpeg = StalledFFmpeg()

@@ -45,15 +45,15 @@ def test_only_ffmpeg_needs_a_slot(server, monkeypatch):
     async def run():
         client = await make_client()
         connection = await client.connect(GUILD_ID, CHANNEL_ID)
-        encoders = connection.player._encoders
+        encoders, store = connection.player._encoders, connection.player._store
         pool = FFmpegPool(1, 1)
 
-        await pool.submit(BufferAudioSource(b"unsupported"), connection)
+        await pool.submit(BufferAudioSource(b"unsupported"), store)
         first = next(iter(encoders))
         await until(lambda: started)
 
-        await pool.submit(BufferAudioSource(b"unsupported"), connection)
-        await pool.submit(BufferAudioSource(b"supported"), connection)
+        await pool.submit(BufferAudioSource(b"unsupported"), store)
+        await pool.submit(BufferAudioSource(b"supported"), store)
         await until(lambda: len(encoders) == 2)
         assert len(started) == 1
 

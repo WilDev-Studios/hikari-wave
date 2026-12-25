@@ -78,10 +78,11 @@ class AudioPlayer:
 
     __slots__ = (
         "_connection", "_store",
+        "_spare", "_preloaded", "_preload_encoders",
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
-        "_queue", "_history", "_encoders", "_error", "_is_closed",
+        "_queue", "_history", "_encoders", "_is_closed",
         "_event_pause",
         "_lock",
     )
@@ -102,6 +103,10 @@ class AudioPlayer:
         self._connection: VoiceConnection = connection
         self._store: FrameStore = FrameStore(self._connection)
 
+        self._spare: FrameStore = FrameStore(self._connection, '2')
+        self._preloaded: QueuedAudio | None = None
+        self._preload_encoders: set[asyncio.Task[None]] = set()
+
         self._current: AudioSource | None = None
         self._nonce: int = secrets.randbelow(Audio.BIT_32U)
         self._sequence: int = 0
@@ -120,7 +125,6 @@ class AudioPlayer:
         self._queue: deque[QueuedAudio] = deque()
         self._history: deque[AudioSource] = deque()
         self._encoders: set[asyncio.Task[None]] = set()
-        self._error: Exception | None = None
         self._is_closed: bool = False
 
         self._event_pause: asyncio.Event = asyncio.Event()
@@ -134,6 +138,14 @@ class AudioPlayer:
         limit: int | None = self._connection._config.max_history
         while limit is not None and len(self._history) > limit:
             self._history.popleft()
+
+    async def __drop_preload(self) -> None:
+        for encoder in self._preload_encoders:
+            encoder.cancel()
+
+        self._preload_encoders = set()
+        self._preloaded = None
+        await self._spare.clear()
 
     def __ensure_loop(self) -> None:
         if self._player_task is not None and not self._player_task.done():
@@ -158,11 +170,13 @@ class AudioPlayer:
             AudioPlaybackState.PLAYING: ResultReason.PLAYING,
         }.get(self._state, ResultReason.INVALID)
 
-    async def __player(self, origin: AudioOrigin) -> bool:
+    async def __player(self, origin: AudioOrigin, is_loaded: bool) -> bool:
         if self._state is AudioPlaybackState.STOPPING:
             return False
 
-        await self._connection._client._ffmpeg.submit(self._current, self._connection)
+        if not is_loaded:
+            await self._connection._client._ffmpeg.submit(self._current, self._store)
+
         await self._store.wait(frames=5)
         await self._event_pause.wait()
 
@@ -176,7 +190,7 @@ class AudioPlayer:
                 AudioErrorEvent,
                 audio=self._current,
                 channel_id=self._connection._channel_id,
-                error=self._error,
+                error=self._store._error,
                 guild_id=self._connection._guild_id,
                 origin=origin,
             )
@@ -254,6 +268,8 @@ class AudioPlayer:
                     seconds=elapsed_seconds,
                 )
 
+                await self.__preload()
+
         return True
 
     async def __player_loop(self) -> None:
@@ -272,11 +288,18 @@ class AudioPlayer:
                 self._state = AudioPlaybackState.BUFFERING if self._event_pause.is_set() else AudioPlaybackState.PAUSED
                 self._is_loading = True
                 self._is_rewinding = False
-                await self._store.clear()
-                self._error = None
                 self._frames = 0
 
-                if not await self.__player(queued.origin):
+                is_loaded: bool = queued is self._preloaded
+                if is_loaded:
+                    self._store, self._spare = self._spare, self._store
+                    self._preload_encoders = set()
+                else:
+                    await self._store.clear()
+
+                await self.__drop_preload()
+
+                if not await self.__player(queued.origin, is_loaded):
                     self._current = None
                     continue
 
@@ -300,6 +323,22 @@ class AudioPlayer:
                     self._state = AudioPlaybackState.BUFFERING
         except asyncio.CancelledError:
             return
+
+    async def __preload(self) -> None:
+        queued: QueuedAudio | None = self._queue[0] if self._queue else None
+
+        if queued is self._preloaded or not self._store.is_ending:
+            return
+
+        await self.__drop_preload()
+
+        if queued is None:
+            return
+
+        running: set[asyncio.Task[None]] = set(self._encoders)
+        self._preloaded = queued
+        await self._connection._client._ffmpeg.submit(queued.audio, self._spare)
+        self._preload_encoders = self._encoders - running
 
     def __queue_space(self) -> int:
         limit: int | None = self._connection._config.max_queue
@@ -334,7 +373,7 @@ class AudioPlayer:
     async def __skip(self) -> None:
         self._state = AudioPlaybackState.STOPPING
 
-        for encoder in tuple(self._encoders):
+        for encoder in self._encoders - self._preload_encoders:
             encoder.cancel()
 
         await self._store.store_frame(None, self._store._generation)
@@ -865,6 +904,7 @@ class AudioPlayer:
             self._state = AudioPlaybackState.IDLE
 
             await self._store.clear()
+            await self.__drop_preload()
 
         if finished:
             self._connection._client._event_factory.emit(
