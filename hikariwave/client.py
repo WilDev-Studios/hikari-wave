@@ -676,12 +676,18 @@ class VoiceClient:
         deaf = connection._deaf if deaf is None else deaf
 
         connection._moved.clear()
+
+        if channel_id != connection._channel_id:
+            connection._moving_until = asyncio.get_running_loop().time() + 5.0
+
         await self._bot.update_voice_state(connection._guild_id, channel_id, self_mute=mute, self_deaf=deaf)
 
         if channel_id != connection._channel_id:
             try:
                 await asyncio.wait_for(connection._moved.wait(), 3.0)
             except TimeoutError as e:
+                connection._moving_until = 0.0
+
                 error: str = "Discord didn't move the bot, which may not be allowed to join that channel"
                 raise GatewayError(error) from e
 

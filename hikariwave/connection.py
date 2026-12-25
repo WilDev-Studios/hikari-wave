@@ -36,6 +36,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import asyncio
+import contextlib
 import hikari
 import logging
 
@@ -68,8 +69,8 @@ class VoiceConnection:
 
     __slots__ = (
         "_client", "_guild_id", "_channel_id", "_endpoint", "_session_id", "_token", "_config",
-        "_ready", "_failure", "_online", "_new_server", "_moved", "_mute", "_deaf", "_server",
-        "_is_suppressed", "_gateway", "_lock", "_state",
+        "_ready", "_failure", "_online", "_new_server", "_moved", "_moving_until", "_mute",
+        "_deaf", "_server", "_is_suppressed", "_gateway", "_lock", "_state",
         "_reports", "_report_task",
         "_ssrc", "_encryption_mode", "_decryption_mode", "_secret",
         "_player",
@@ -116,6 +117,7 @@ class VoiceConnection:
         self._online: asyncio.Event = asyncio.Event()
         self._new_server: asyncio.Event = asyncio.Event()
         self._moved: asyncio.Event = asyncio.Event()
+        self._moving_until: float = 0.0
 
         self._mute: bool = False
         self._deaf: bool = False
@@ -222,6 +224,10 @@ class VoiceConnection:
             while not self._reports.empty():
                 self._reports.get_nowait()
 
+            if asyncio.get_running_loop().time() < self._moving_until:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._new_server.wait(), 3.0)
+
             for attempt in range(1, ATTEMPTS + 1):
                 self._failure = None
 
@@ -259,6 +265,7 @@ class VoiceConnection:
                     continue
 
                 self._state = ConnectionState.CONNECTED
+                self._moving_until = 0.0
 
                 if self._player.is_playing:
                     await self._gateway.set_speaking(True, self._player._priority)
