@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSource, make_client, make_state, until
+from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSocket, FakeSource, make_client, make_state, until
 from hikariwave.client import VoiceClient
 from hikariwave.config import Config
 from hikariwave.internal.constants import Opcode
@@ -11,6 +11,7 @@ from hikariwave.networking.server import VoiceServer
 from types import SimpleNamespace
 
 import asyncio
+import fakes
 import hikari
 import pytest
 import struct
@@ -433,5 +434,56 @@ def test_a_new_client_can_replace_a_closed_one(server):
         await client.close()
         await replacement.connect(GUILD_ID, CHANNEL_ID)
         await replacement.close()
+
+    asyncio.run(run())
+
+@pytest.mark.parametrize("message", [
+    b"\0",
+    '{"op": 5, "d": null}',
+    '{"op": 5, "d": {"ssrc": 5}}',
+    '[]',
+])
+def test_unexpected_messages_are_skipped(server, message):
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+
+        server.socket.incoming.put_nowait(message)
+        server.socket.say(Opcode.SPEAKING, {"user_id": str(MEMBER_ID), "ssrc": 5, "speaking": 1})
+        await until(lambda: connection._server._speakers == {5: MEMBER_ID})
+
+        await client.disconnect(guild_id=GUILD_ID)
+        assert not connection._gateway._task_listen
+
+    asyncio.run(run())
+
+def test_unsupported_encryption_is_explained(server, monkeypatch):
+    monkeypatch.setattr(fakes, "ENCRYPTION_MODE", "unknown")
+
+    async def run():
+        client = await make_client()
+
+        async with asyncio.timeout(2.0):
+            with pytest.raises(GatewayError, match="supported encryption mode"):
+                await client.connect(GUILD_ID, CHANNEL_ID)
+
+    asyncio.run(run())
+
+def test_connection_without_heartbeat_answers_is_replaced(server, monkeypatch):
+    say = FakeSocket.say
+
+    def say_with_fast_heartbeat(socket, opcode, data, **extra):
+        if opcode == Opcode.HELLO:
+            data = {"heartbeat_interval": 50}
+
+        say(socket, opcode, data, **extra)
+
+    monkeypatch.setattr(FakeSocket, "say", say_with_fast_heartbeat)
+
+    async def run():
+        client = await make_client()
+        await client.connect(GUILD_ID, CHANNEL_ID)
+        await until(lambda: "VoiceReconnectEvent" in client._bot.names())
+        await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())

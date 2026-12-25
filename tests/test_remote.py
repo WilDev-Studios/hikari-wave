@@ -5,6 +5,7 @@ from __future__ import annotations
 from aiohttp import web
 from concurrent.futures import Future
 from fakes import CHANNEL_ID, GUILD_ID, make_client, until
+from hikariwave.audio import transcode as transcode_module
 from hikariwave.audio.ffmpeg import FFmpegPool
 from hikariwave.audio.source import AudioInput, AudioSource, URLAudioSource
 from hikariwave.audio.transcode import _threads, transcode
@@ -211,3 +212,20 @@ def test_threads_end_when_the_bot_stops(monkeypatch):
     thread.join(5)
     assert not thread.is_alive()
     assert len(errors) == 2
+
+def test_livestreams_dont_block_other_audio():
+    names = set()
+
+    class Watched(RemoteFile):
+        def read(self, size):
+            names.add(threading.current_thread().name.rpartition("_")[0])
+            return super().read(size)
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(transcode_module, "RemoteFile", Watched)
+
+        assert convert_link(FileServer(make_wav(3.0)))[0]
+        assert names == {"wave-transcode"}
+
+        assert convert_link(FileServer(make_wav(3.0), ranges=False, length=False))[0]
+        assert "wave-live" in names

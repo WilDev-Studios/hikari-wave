@@ -235,6 +235,64 @@ class AudioPlayer:
             AudioPlaybackState.PLAYING: ResultReason.PLAYING,
         }.get(self._state, ResultReason.INVALID)
 
+    async def __play_queue(self) -> None:
+        try:
+            while True:
+                if not self._queue and self._current is None:
+                    self._state = AudioPlaybackState.IDLE
+                    self._event_pause.set()
+                    return
+
+                if not self._queue:
+                    return
+
+                queued: QueuedAudio = self._queue.popleft()
+                self._current = queued.audio
+                self._playing = queued
+                self._again = QueuedAudio(queued.audio, AudioOrigin.LOOP)
+                self._state = AudioPlaybackState.BUFFERING if self._event_pause.is_set() else AudioPlaybackState.PAUSED
+                self._is_loading = True
+                self._is_rewinding = False
+                self._frames = 0
+                self._volume_filter = None
+                self._has_seeked = False
+
+                is_loaded: bool = queued is self._preloaded
+                if is_loaded:
+                    self._store, self._spare = self._spare, self._store
+                    self._preload_encoders = set()
+                else:
+                    await self._store.clear()
+
+                await self.__drop_preload()
+
+                if not await self.__player(queued.origin, is_loaded):
+                    self._current = None
+                    self.__set_ended()
+                    continue
+
+                finished: AudioSource = self._current
+                self._current = None
+
+                if not self._is_rewinding:
+                    self.__finish(finished)
+
+                await self.__send_silence()
+                await self._connection._gateway.set_speaking(False)
+
+                self._connection._client._event_factory.emit(
+                    AudioEndEvent,
+                    audio=finished,
+                    channel_id=self._connection._channel_id,
+                    guild_id=self._connection._guild_id,
+                )
+                self.__set_ended()
+
+                if self._queue:
+                    self._state = AudioPlaybackState.BUFFERING
+        except asyncio.CancelledError:
+            return
+
     async def __player(self, origin: AudioOrigin, is_loaded: bool) -> bool:
         if self._state is AudioPlaybackState.STOPPING:
             return False
@@ -350,62 +408,12 @@ class AudioPlayer:
         return True
 
     async def __player_loop(self) -> None:
-        try:
-            while True:
-                if not self._queue and self._current is None:
-                    self._state = AudioPlaybackState.IDLE
-                    self._event_pause.set()
-                    return
-
-                if not self._queue:
-                    return
-
-                queued: QueuedAudio = self._queue.popleft()
-                self._current = queued.audio
-                self._playing = queued
-                self._again = QueuedAudio(queued.audio, AudioOrigin.LOOP)
-                self._state = AudioPlaybackState.BUFFERING if self._event_pause.is_set() else AudioPlaybackState.PAUSED
-                self._is_loading = True
-                self._is_rewinding = False
-                self._frames = 0
-                self._volume_filter = None
-                self._has_seeked = False
-
-                is_loaded: bool = queued is self._preloaded
-                if is_loaded:
-                    self._store, self._spare = self._spare, self._store
-                    self._preload_encoders = set()
-                else:
-                    await self._store.clear()
-
-                await self.__drop_preload()
-
-                if not await self.__player(queued.origin, is_loaded):
-                    self._current = None
-                    self.__set_ended()
-                    continue
-
-                finished: AudioSource = self._current
-                self._current = None
-
-                if not self._is_rewinding:
-                    self.__finish(finished)
-
-                await self.__send_silence()
-                await self._connection._gateway.set_speaking(False)
-
-                self._connection._client._event_factory.emit(
-                    AudioEndEvent,
-                    audio=finished,
-                    channel_id=self._connection._channel_id,
-                    guild_id=self._connection._guild_id,
-                )
-                self.__set_ended()
-
-                if self._queue:
-                    self._state = AudioPlaybackState.BUFFERING
-        except asyncio.CancelledError:
-            return
+        while True:
+            try:
+                return await self.__play_queue()
+            except Exception as e:
+                logger.exception("Skipping audio because of an unexpected error")
+                self.__set_failed(e)
 
     async def __preload(self) -> None:
         if self._loop is LoopMode.CURRENT:
@@ -464,6 +472,26 @@ class AudioPlayer:
         self._playing = None
         self._changed.set()
         self._changed = asyncio.Event()
+
+    def __set_failed(self, error: Exception) -> None:
+        """Get ready for the next audio after an unexpected error."""
+
+        if self._current and self._playing:
+            self._connection._client._event_factory.emit(
+                AudioErrorEvent,
+                audio=self._current,
+                channel_id=self._connection._channel_id,
+                error=error,
+                guild_id=self._connection._guild_id,
+                origin=self._playing.origin,
+            )
+
+        for encoder in self._encoders:
+            encoder.cancel()
+
+        self._current = None
+        self._preloaded = None
+        self.__set_ended()
 
     async def __skip(self) -> None:
         self._state = AudioPlaybackState.STOPPING

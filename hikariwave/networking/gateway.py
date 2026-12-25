@@ -129,34 +129,7 @@ class VoiceGateway:
 
         await self._callbacks[opcode](payload)
 
-    async def __loop_heartbeat(self, interval: float) -> None:
-        while self._state in (GatewayState.CONNECTED, GatewayState.CONNECTING):
-            try:
-                now: float = time.time()
-
-                if self._heartbeat_ack > 0 and now - self._heartbeat_ack > interval * 2:
-                    logger.warning("Voice gateway heartbeat ACK timed out")
-                    raise ReconnectSignal()
-
-                self._heartbeat_sent = now
-                await self._websocket.send_json({
-                    "op": Opcode.HEARTBEAT,
-                    'd': {
-                        't': int(now),
-                        "seq_ack": self._sequence,
-                    },
-                })
-
-                await asyncio.sleep(interval)
-            except asyncio.CancelledError as e:
-                log_exception(e)
-                return
-            except (DisconnectSignal, ReconnectSignal, ResumeSignal) as e:
-                log_exception(e)
-                await self.__signal(e)
-                return
-
-    async def __loop_listen(self) -> None:
+    async def __listen(self) -> None:
         try:
             while True:
                 packet: WebsocketPacket = await self._websocket.receive()
@@ -189,7 +162,7 @@ class VoiceGateway:
 
                             self._connection._server._speakers[ssrc] = user_id
                         case Opcode.HEARTBEAT_ACK:
-                            self._heartbeat_ack = time.time()
+                            self._heartbeat_ack = time.monotonic()
                             self._latency = self._heartbeat_ack - self._heartbeat_sent
                         case Opcode.RESUMED:
                             self._state = GatewayState.CONNECTED
@@ -246,6 +219,42 @@ class VoiceGateway:
             log_exception(e)
             await self.__signal(e)
             return
+
+    async def __loop_heartbeat(self, interval: float) -> None:
+        self._heartbeat_ack = time.monotonic()
+
+        while self._state in (GatewayState.CONNECTED, GatewayState.CONNECTING):
+            try:
+                now: float = time.monotonic()
+
+                if now - self._heartbeat_ack > interval * 2:
+                    logger.warning("Voice gateway heartbeat ACK timed out")
+                    raise ReconnectSignal()
+
+                self._heartbeat_sent = now
+                await self._websocket.send_json({
+                    "op": Opcode.HEARTBEAT,
+                    'd': {
+                        't': int(now),
+                        "seq_ack": self._sequence,
+                    },
+                })
+
+                await asyncio.sleep(interval)
+            except asyncio.CancelledError as e:
+                log_exception(e)
+                return
+            except (DisconnectSignal, ReconnectSignal, ResumeSignal) as e:
+                log_exception(e)
+                await self.__signal(e)
+                return
+
+    async def __loop_listen(self) -> None:
+        while True:
+            try:
+                return await self.__listen()
+            except Exception:
+                logger.exception("Skipping a voice gateway message that couldn't be handled")
 
     async def __signal(self, signal: DisconnectSignal | ReconnectSignal | ResumeSignal) -> None:
         self._connection._report(signal)
