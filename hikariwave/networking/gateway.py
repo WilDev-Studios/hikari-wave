@@ -185,7 +185,7 @@ class VoiceGateway:
                             user_id: hikari.Snowflake = hikari.Snowflake(payload_json.get("user_id"))
                             ssrc: int = payload_json.get("ssrc")
 
-                            self._connection._client._cache.set_member_ssrc(user_id, ssrc)
+                            self._connection._server._speakers[ssrc] = user_id
                         case Opcode.HEARTBEAT_ACK:
                             self._heartbeat_ack = time.time()
                             self._latency = self._heartbeat_ack - self._heartbeat_sent

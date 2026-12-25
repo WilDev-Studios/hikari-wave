@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fakes import CHANNEL_ID, ENCRYPTION_MODE, GUILD_ID, MEMBER_ID, make_client, until
 from hikariwave.config import Config
+from hikariwave.connection import VoiceConnection
 from hikariwave.event import VoiceWarningType
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.encrypt import Encrypt
@@ -30,7 +31,7 @@ def with_receiver(test) -> None:
         client = await make_client()
         connection = await client.connect(GUILD_ID, CHANNEL_ID)
         connection.set_config(Config(record=True))
-        client._cache.set_member_ssrc(MEMBER_ID, SSRC)
+        connection._server._speakers[SSRC] = MEMBER_ID
         client._bot.events.clear()
 
         voice = connection._server
@@ -173,3 +174,25 @@ def test_speech_is_put_together_correctly(server, packets, expected):
         assert event.duration == len(expected) * 0.02
 
     with_receiver(test)
+
+def test_servers_can_use_the_same_ssrc(server):
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        other = VoiceConnection(client, 10, 20, "", "", "")
+
+        server.socket.say(5, {"user_id": str(MEMBER_ID), "ssrc": SSRC, "speaking": 1})
+        await until(lambda: connection._server._speakers)
+        other._server._speakers[SSRC] = 60
+
+        connection._server._rtp_packet(make_packet(1))
+        other._server._rtp_packet(make_packet(1))
+        assert [event.member.id for event in events_named(client._bot, "MemberStartSpeakingEvent")] == [MEMBER_ID]
+
+        await client._bot.send_state(None, user_id=MEMBER_ID)
+        assert events_named(client._bot, "MemberLeaveEvent")
+
+        connection._server._rtp_packet(make_packet(2))
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())

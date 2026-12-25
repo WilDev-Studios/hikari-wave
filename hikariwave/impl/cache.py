@@ -19,7 +19,6 @@ __all__ = ()
 
 ChannelID: TypeAlias = hikari.Snowflake
 MemberID:  TypeAlias = hikari.Snowflake
-SSRC:      TypeAlias = int
 
 Deafened: TypeAlias = bool
 Muted:    TypeAlias = bool
@@ -28,8 +27,6 @@ Muted:    TypeAlias = bool
 class VoiceChannelMetadata:
     """Metadata container for a voice channel."""
 
-    active: set[hikari.Snowflake]
-    """A set of all actively speaking users in this channel."""
     guild_id: hikari.Snowflake
     """The ID of the guild this channel is in."""
     id: hikari.Snowflake
@@ -44,7 +41,6 @@ class Cache:
         "_client",
         "_states",
         "_members", "_channels",
-        "_ssrcs", "_ssrcsr",
     )
 
     def __init__(self, client: VoiceClient) -> None:
@@ -66,9 +62,6 @@ class Cache:
         # specific
         self._members: dict[MemberID, ChannelID] = {}
         self._channels: dict[ChannelID, VoiceChannelMetadata] = {}
-
-        self._ssrcs:  dict[MemberID, SSRC] = {}
-        self._ssrcsr: dict[SSRC, MemberID] = {}
 
     async def __member_join(
         self,
@@ -104,10 +97,6 @@ class Cache:
             metadata: VoiceChannelMetadata = self._channels[old_channel_id]
             metadata.members.pop(member.id, None)
 
-            ssrc: int | None = self._ssrcs.pop(member.id, None)
-            if ssrc:
-                del self._ssrcsr[ssrc]
-
         self._client._event_factory.emit(
             MemberLeaveEvent,
             channel_id=old_channel_id,
@@ -127,17 +116,9 @@ class Cache:
             metadata: VoiceChannelMetadata = self._channels[old_channel_id]
             metadata.members.pop(member.id, None)
 
-            ssrc: int | None = self._ssrcs.pop(member.id, None)
-            if ssrc:
-                del self._ssrcsr[ssrc]
-
         if new_channel_id in self._channels:
             metadata: VoiceChannelMetadata = self._channels[new_channel_id]
             metadata.members[member.id] = member
-
-            ssrc: int | None = self._ssrcs.pop(member.id, None)
-            if ssrc:
-                del self._ssrcsr[ssrc]
 
         self._client._event_factory.emit(
             MemberMoveEvent,
@@ -209,23 +190,6 @@ class Cache:
         elif old_channel_id and new_channel_id and old_channel_id == new_channel_id:
             await self.__member_update(member, state, old_state, new_channel_id)
 
-    def check_ssrc_connected(self, ssrc: int) -> bool:
-        """
-        Check if the provided SSRC maps to a connected user.
-
-        Parameters
-        ----------
-        ssrc : int
-            The SSRC of the user.
-
-        Returns
-        -------
-        bool
-            If the SSRC maps to a user, thus being connected.
-        """
-
-        return ssrc in self._ssrcsr
-
     def clear(self) -> None:
         """
         Clear all internal data.
@@ -233,9 +197,6 @@ class Cache:
 
         self._channels.clear()
         self._members.clear()
-
-        self._ssrcs.clear()
-        self._ssrcsr.clear()
 
         self._states.clear()
 
@@ -275,23 +236,6 @@ class Cache:
         """
 
         self._members.pop(member_id, None)
-
-    def delete_ssrc(self, member_id: hikari.Snowflake) -> None:
-        """
-        Delete/disassociate a SSRC with a member.
-
-        Parameters
-        ----------
-        member_id : hikari.Snowflake
-            The ID of the member to disassociate SSRCs with.
-        """
-
-        ssrc: int | None = self._ssrcs.pop(member_id, None)
-
-        if not ssrc:
-            return
-
-        self._ssrcsr.pop(ssrc, None)
 
     def get_channel_member_ids(self, channel_id: hikari.Snowflake) -> list[hikari.Snowflake]:
         """
@@ -348,23 +292,6 @@ class Cache:
 
         return self._members.get(member_id)
 
-    def get_ssrc_member(self, ssrc: int) -> hikari.Snowflake | None:
-        """
-        Get the member associated with a SSRC.
-
-        Parameters
-        ----------
-        ssrc : int
-            The SSRC of the member.
-
-        Returns
-        -------
-        hikari.Snowflake | None
-            The ID of the member associated with this SSRC.
-        """
-
-        return self._ssrcsr.get(ssrc)
-
     def set_channel_metadata(self, channel_id: hikari.Snowflake, metadata: VoiceChannelMetadata) -> None:
         """
         Set the metadata for a channel.
@@ -392,21 +319,6 @@ class Cache:
         """
 
         self._members[member_id] = channel_id
-
-    def set_member_ssrc(self, member_id: hikari.Snowflake, ssrc: int) -> None:
-        """
-        Associate a SSRC with a member.
-
-        Parameters
-        ----------
-        member_id : hikari.Snowflake
-            The ID of the member.
-        ssrc : int
-            The SSRC to associate.
-        """
-
-        self._ssrcs[member_id] = ssrc
-        self._ssrcsr[ssrc] = member_id
 
     def set_member_state(self, member_id: hikari.Snowflake, mute: bool, deaf: bool) -> None:
         """
