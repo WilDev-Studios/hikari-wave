@@ -165,6 +165,8 @@ class FakeVoiceServer:
 
 
 class FakeBot(hikari.GatewayBot):
+    is_alive = False
+
     def __init__(self) -> None:
         self.listeners = defaultdict(list)
         self.events: list[hikari.Event] = []

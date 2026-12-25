@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSource, make_client, make_state, until
+from hikariwave.client import VoiceClient
 from hikariwave.config import Config
 from hikariwave.internal.constants import Opcode
 from hikariwave.internal.error import ClientError, GatewayError
@@ -412,5 +413,25 @@ def test_members_of_the_channel(server):
 
         await client.disconnect(guild_id=GUILD_ID)
         assert not connection.members
+
+    asyncio.run(run())
+
+def test_a_new_client_can_replace_a_closed_one(server):
+    async def run():
+        client = await make_client()
+        bot = client._bot
+
+        with pytest.raises(ClientError):
+            VoiceClient(bot)
+
+        await client.close()
+        await client.close()
+        assert not any(bot.listeners.values())
+
+        bot.is_alive = True
+        replacement = VoiceClient(bot)
+        await client.close()
+        await replacement.connect(GUILD_ID, CHANNEL_ID)
+        await replacement.close()
 
     asyncio.run(run())

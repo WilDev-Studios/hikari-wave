@@ -99,14 +99,25 @@ class FFmpegProcess:
 class FFmpegWorker:
     """Manages a single FFmpeg process when requested."""
 
-    __slots__ = ("_process",)
+    __slots__ = (
+        "_process",
+        "_slots",
+        "_has_slot",
+    )
 
-    def __init__(self) -> None:
+    def __init__(self, slots: asyncio.Semaphore) -> None:
         """
         Create a new worker.
+
+        Parameters
+        ----------
+        slots : asyncio.Semaphore
+            Limits how many FFmpeg processes can run at once.
         """
 
         self._process: FFmpegProcess = FFmpegProcess()
+        self._slots: asyncio.Semaphore = slots
+        self._has_slot: bool = False
 
     async def _encode(
         self,
@@ -180,6 +191,9 @@ class FFmpegWorker:
                 "-frame_duration", str(Audio.FRAME_LENGTH),
                 "pipe:1",
             ])
+
+            await self._slots.acquire()
+            self._has_slot = True
 
             process: asyncio.subprocess.Process = await self._process.start(args, stdin=pipeable)
             stdin_task: asyncio.Task[None] = None
@@ -343,6 +357,10 @@ class FFmpegWorker:
                     continue
 
                 break
+            finally:
+                if self._has_slot:
+                    self._has_slot = False
+                    self._slots.release()
 
         error: str = f"FFmpeg couldn't get any audio from this source after {MAX_RETRIES} attempts"
         raise RuntimeError(error) from last_error
@@ -355,12 +373,12 @@ class FFmpegWorker:
         await self._process.terminate()
 
 class FFmpegPool:
-    """Manages all FFmpeg workers and deploys them when needed."""
+    """Encodes audio in the background, and limits how many FFmpeg processes can run at once."""
 
     __slots__ = (
         "_enabled",
-        "_max", "_total",
-        "_available", "_unavailable",
+        "_slots",
+        "_workers",
     )
 
     def __init__(self, max_per_core: int, max_global: int) -> None:
@@ -376,12 +394,8 @@ class FFmpegPool:
         """
 
         self._enabled: bool = True
-
-        self._max: int = min(max_global, os.cpu_count() * max_per_core)
-        self._total: int = 0
-
-        self._available: asyncio.Queue[FFmpegWorker] = asyncio.Queue()
-        self._unavailable: set[FFmpegWorker] = set()
+        self._slots: asyncio.Semaphore = asyncio.Semaphore(min(max_global, os.cpu_count() * max_per_core))
+        self._workers: set[FFmpegWorker] = set()
 
     async def submit(self, source: AudioSource, connection: VoiceConnection) -> None:
         """
@@ -398,13 +412,8 @@ class FFmpegPool:
         if not self._enabled:
             return
 
-        if self._available.empty() and self._total < self._max:
-            worker: FFmpegWorker = FFmpegWorker()
-            self._total += 1
-        else:
-            worker: FFmpegWorker = await self._available.get()
-
-        self._unavailable.add(worker)
+        worker: FFmpegWorker = FFmpegWorker(self._slots)
+        self._workers.add(worker)
         generation: int = connection._player._store._generation
 
         async def _run() -> None:
@@ -426,30 +435,16 @@ class FFmpegPool:
 
                 await connection._player._store.store_frame(None, generation)
 
-        def _release(_: asyncio.Task[None]) -> None:
-            if worker not in self._unavailable:
-                return
-
-            self._unavailable.remove(worker)
-            self._available.put_nowait(worker)
-
         encoder: asyncio.Task[None] = connection._client._tasks.create(_run(), name="ffmpeg-encoder")
-        encoder.add_done_callback(_release)
+        encoder.add_done_callback(lambda _: self._workers.discard(worker))
 
         connection._player._encoders.add(encoder)
         encoder.add_done_callback(connection._player._encoders.discard)
 
     async def stop(self) -> None:
-        """
-        Stop future scheduling and terminate every worker process.
-        """
+        """Stop future scheduling and terminate every worker process."""
 
         self._enabled = False
 
-        await asyncio.gather(
-            *(unavailable.stop() for unavailable in self._unavailable)
-        )
-        self._available = asyncio.Queue()
-        self._unavailable.clear()
-
-        self._total = 0
+        await asyncio.gather(*(worker.stop() for worker in tuple(self._workers)))
+        self._workers.clear()

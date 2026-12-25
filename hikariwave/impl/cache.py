@@ -239,6 +239,14 @@ class Cache:
 
         self._states.clear()
 
+    def close(self) -> None:
+        """
+        Clear all internal data and stop following voice states.
+        """
+
+        self.clear()
+        self._client._bot.unsubscribe(hikari.VoiceStateUpdateEvent, self.__state_update)
+
     def delete_channel_metadata(self, channel_id: hikari.Snowflake) -> VoiceChannelMetadata | None:
         """
         Delete metadata for a specific channel.

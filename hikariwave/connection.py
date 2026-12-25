@@ -293,6 +293,7 @@ class VoiceConnection:
             report_task.cancel()
             await asyncio.gather(report_task, return_exceptions=True)
 
+        self._player._is_closed = True
         await self._player.stop()
 
         async with self._lock:

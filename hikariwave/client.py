@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Mapping,
+)
 from hikariwave.audio.ffmpeg import FFmpegPool
 from hikariwave.config import Config
 from hikariwave.connection import VoiceConnection
@@ -10,7 +14,10 @@ from hikariwave.event.events.bot import (
     BotMoveEvent,
 )
 from hikariwave.event.factory import EventFactory
-from hikariwave.impl.cache import Cache, VoiceChannelMetadata
+from hikariwave.impl.cache import (
+    Cache,
+    VoiceChannelMetadata,
+)
 from hikariwave.internal.dev import init_dev
 from hikariwave.internal.error import (
     ClientError,
@@ -19,16 +26,20 @@ from hikariwave.internal.error import (
 from hikariwave.internal.helpers import verify_type
 from hikariwave.internal.tasks import TaskManager
 from types import MappingProxyType
-from typing import ClassVar, TypeAlias
+from typing import (
+    Any,
+    ClassVar,
+    TypeAlias,
+)
 
 import asyncio
 import hikari
 import logging
-import os
 import shutil
 import warnings
 
 __all__ = ("VoiceClient",)
+
 
 ChannelID: TypeAlias = hikari.Snowflake
 GuildID:   TypeAlias = hikari.Snowflake
@@ -45,7 +56,7 @@ class VoiceClient:
         "_bot", "_bot_id",
         "_accepting", "_config", "_cache",
         "_connections", "_connectionsr", "_connecting",
-        "_event_factory", "_ffmpeg", "_tasks",
+        "_event_factory", "_ffmpeg", "_tasks", "_listeners",
     )
 
     __instance: ClassVar[VoiceClient | None] = None
@@ -87,14 +98,8 @@ class VoiceClient:
         VoiceClient.__instance = self
         init_dev()
 
-        async def bot_started(_) -> None:
-            self._bot_id = self._bot.get_me().id
-
-            if os.path.exists(f"wavecache/{self._bot_id}"):
-                shutil.rmtree(f"wavecache/{self._bot_id}")
-
-            self._accepting = True
-            self._bot.unsubscribe(hikari.StartedEvent, bot_started)
+        async def bot_started(_: hikari.StartedEvent) -> None:
+            self.__accept()
 
         async def bot_stopping(_: hikari.StoppingEvent) -> None:
             await self.close()
@@ -125,10 +130,16 @@ class VoiceClient:
                 self.__follow(connection, event.state.channel_id)
 
         self._bot: hikari.GatewayBot = bot
-        self._bot.subscribe(hikari.StartedEvent, bot_started)
-        self._bot.subscribe(hikari.StoppingEvent, bot_stopping)
-        self._bot.subscribe(hikari.VoiceServerUpdateEvent, server_update)
-        self._bot.subscribe(hikari.VoiceStateUpdateEvent, state_update)
+        self._listeners: dict[type[hikari.Event], Callable[[Any], Awaitable[None]]] = {
+            hikari.StartedEvent: bot_started,
+            hikari.StoppingEvent: bot_stopping,
+            hikari.VoiceServerUpdateEvent: server_update,
+            hikari.VoiceStateUpdateEvent: state_update,
+        }
+
+        for event_type, listener in self._listeners.items():
+            self._bot.subscribe(event_type, listener)
+
         self._bot_id: hikari.Snowflake = None
 
         self._accepting: bool = False
@@ -142,6 +153,17 @@ class VoiceClient:
         self._event_factory: EventFactory = EventFactory(self)
         self._ffmpeg: FFmpegPool = FFmpegPool(self._config._encoder._max_core, self._config._encoder._max_total)
         self._tasks: TaskManager = TaskManager()
+
+        if bot.is_alive and bot.get_me():
+            self.__accept()
+
+    def __accept(self) -> None:
+        if self._accepting:
+            return
+
+        self._bot_id = self._bot.get_me().id
+        shutil.rmtree(f"wavecache/{self._bot_id}", ignore_errors=True)
+        self._accepting = True
 
     async def __connect(
         self,
@@ -366,8 +388,13 @@ class VoiceClient:
     async def close(self) -> None:
         """
         Disconnect each connection and clean up.
+        This client can't be used afterwards, but a new one can be created.
         """
 
+        if VoiceClient.__instance is not self:
+            return
+
+        VoiceClient.__instance = None
         self._accepting = False
 
         logger.info("Voice client signalled to shut down; disconnecting and cleaning up...")
@@ -382,9 +409,12 @@ class VoiceClient:
         if self._connections:
             self._connections.clear()
 
-        self._cache.clear()
+        self._cache.close()
 
         await self._ffmpeg.stop()
+
+        for event_type, listener in self._listeners.items():
+            self._bot.unsubscribe(event_type, listener)
 
     async def connect(
         self,
