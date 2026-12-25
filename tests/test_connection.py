@@ -435,3 +435,23 @@ def test_a_new_client_can_replace_a_closed_one(server):
         await replacement.close()
 
     asyncio.run(run())
+
+@pytest.mark.parametrize("message", [
+    b"\0",
+    '{"op": 5, "d": null}',
+    '{"op": 5, "d": {"ssrc": 5}}',
+    '[]',
+])
+def test_unexpected_messages_are_skipped(server, message):
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+
+        server.socket.incoming.put_nowait(message)
+        server.socket.say(Opcode.SPEAKING, {"user_id": str(MEMBER_ID), "ssrc": 5, "speaking": 1})
+        await until(lambda: connection._server._speakers == {5: MEMBER_ID})
+
+        await client.disconnect(guild_id=GUILD_ID)
+        assert not connection._gateway._task_listen
+
+    asyncio.run(run())
