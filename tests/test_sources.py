@@ -231,3 +231,26 @@ def test_livestreams_use_the_smallest_video():
         }, download=False)
 
     assert info["url"] == "https://media/360"
+
+@pytest.mark.parametrize("name", ["resolve_media", "resolve_metadata"])
+def test_cancelling_one_lookup_keeps_the_others(monkeypatch, name):
+    lookups = []
+
+    def extract_info(*_):
+        lookups.append(1)
+        time.sleep(0.2)
+        return {"url": "https://media", "title": "Song"}
+
+    monkeypatch.setattr(FakeYouTube, "extract_info", extract_info)
+
+    async def run():
+        source = YouTubeAudioSource("https://youtu.be/a")
+        first, second = (asyncio.create_task(getattr(source, name)()) for _ in range(2))
+        await asyncio.sleep(0.05)
+
+        first.cancel()
+        assert await second
+        assert first.cancelled()
+        assert len(lookups) == 1
+
+    asyncio.run(run())

@@ -328,7 +328,7 @@ class YouTubeAudioSource(AudioSource):
         """
 
         if self._media_task and not self._media_task.done():
-            await self._media_task
+            await asyncio.shield(self._media_task)
             return self.url_media
 
         if self._content and not force:
@@ -338,7 +338,7 @@ class YouTubeAudioSource(AudioSource):
         quick: bool = self._resolved_at is None or time.monotonic() - self._resolved_at > QUICK_RETRY_DELAY
 
         self._media_task = loop.create_task(self._extract_media(quick))
-        await self._media_task
+        await asyncio.shield(self._media_task)
 
         return self.url_media
 
@@ -353,7 +353,7 @@ class YouTubeAudioSource(AudioSource):
         """
 
         if self._metadata_task and not self._metadata_task.done():
-            await self._metadata_task
+            await asyncio.shield(self._metadata_task)
             return self.metadata
 
         if self._metadata:
@@ -361,7 +361,7 @@ class YouTubeAudioSource(AudioSource):
 
         loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
         self._metadata_task = loop.create_task(self._extract_metadata())
-        await self._metadata_task
+        await asyncio.shield(self._metadata_task)
 
         return self.metadata
 
