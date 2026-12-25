@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 __all__ = ()
 
 
+ENDING_SECONDS: int = 20
 MAX_BUFFERED_SECONDS: int = 600
 
 class FrameStore:
@@ -38,14 +39,15 @@ class FrameStore:
     """
 
     __slots__ = (
-        "_connection", "_live_buffer", "_generation", "_frames_per_second", "_memory_limit",
+        "_connection", "_name", "_error",
+        "_live_buffer", "_generation", "_frames_per_second", "_memory_limit",
         "_frame_limit", "_space", "_is_disk",
         "_active_chunk", "_chunk_frame_limit", "_write_queue", "_disk_queue", "_backlog_frames",
         "_file_index", "_low_mark", "_high_mark", "_refilling", "_writing", "_clearing",
         "_clear_lock", "_eos_written", "_event", "_read_task", "_write_task",
     )
 
-    def __init__(self, connection: VoiceConnection) -> None:
+    def __init__(self, connection: VoiceConnection, name: str = '1') -> None:
         """
         Create a new frame storage object.
 
@@ -53,9 +55,13 @@ class FrameStore:
         ----------
         connection : VoiceConnection
             The current active connection.
+        name : str
+            The folder to use on disk, which has to be different for each store of a connection.
         """
 
         self._connection: VoiceConnection = connection
+        self._name: str = name
+        self._error: Exception | None = None
 
         self._live_buffer: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._generation: int = 0
@@ -87,7 +93,7 @@ class FrameStore:
 
     @property
     def _cache_dir(self) -> str:
-        return f"wavecache/{self._connection._client._bot_id}/{self._connection._guild_id}"
+        return f"wavecache/{self._connection._client._bot_id}/{self._connection._guild_id}/{self._name}"
 
     def _chunk_path(self, file_index: int) -> str:
         return f"{self._cache_dir}/{file_index}.wcf"
@@ -233,6 +239,7 @@ class FrameStore:
             self._write_queue.clear()
             self._disk_queue.clear()
             self._backlog_frames = 0
+            self._error = None
 
             self._refilling = False
             self._writing = False
@@ -293,6 +300,13 @@ class FrameStore:
 
         marker: int = 0 if self._is_disk else 1
         return self._eos_written and not self._backlog_frames and self._live_buffer.qsize() <= marker
+
+    @property
+    def is_ending(self) -> bool:
+        """If the whole stream has been stored, and there isn't much left to play."""
+
+        frames: int = self._live_buffer.qsize() + self._backlog_frames
+        return self._eos_written and frames <= ENDING_SECONDS * self._frames_per_second
 
     async def store_frame(self, frame: bytes | None, generation: int) -> bool:
         """

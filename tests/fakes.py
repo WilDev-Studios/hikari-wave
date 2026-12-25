@@ -54,8 +54,8 @@ class FakeSource(AudioSource):
 
 
 class FakeFFmpeg:
-    async def submit(self, source, connection) -> None:
-        store = connection._player._store
+    async def submit(self, source, store) -> None:
+        connection = store._connection
         generation = store._generation
 
         async def encode() -> None:
