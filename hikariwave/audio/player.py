@@ -40,20 +40,12 @@ if TYPE_CHECKING:
 __all__ = (
     "AudioPlaybackState",
     "AudioPlayer",
+    "LoopMode",
     "QueuedAudio",
 )
 
 
 logger: logging.Logger = logging.getLogger("wave.player")
-
-@dataclass(frozen=True, slots=True)
-class QueuedAudio:
-    """Audio in queue."""
-
-    audio: AudioSource
-    """The audio in queue."""
-    origin: AudioOrigin
-    """The origin of the audio."""
 
 class AudioPlaybackState(IntEnum):
     """The state of an audio player's playback state."""
@@ -68,6 +60,25 @@ class AudioPlaybackState(IntEnum):
     """Audio playback is ongoing."""
     STOPPING  = 4
     """Audio playback is being halted."""
+
+class LoopMode(IntEnum):
+    """What an audio player repeats."""
+
+    OFF     = 0
+    """Nothing is repeated."""
+    CURRENT = 1
+    """The current audio is repeated, until it's skipped."""
+    QUEUE   = 2
+    """Finished and skipped audio goes to the end of the queue."""
+
+@dataclass(frozen=True, slots=True)
+class QueuedAudio:
+    """Audio in queue."""
+
+    audio: AudioSource
+    """The audio in queue."""
+    origin: AudioOrigin
+    """The origin of the audio."""
 
 ACTIVE: tuple[AudioPlaybackState, ...] = (
     AudioPlaybackState.BUFFERING,
@@ -84,7 +95,7 @@ class AudioPlayer:
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_volume_filter", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
-        "_queue", "_history", "_encoders", "_is_closed",
+        "_queue", "_history", "_encoders", "_is_closed", "_loop", "_again",
         "_event_pause",
         "_lock",
     )
@@ -129,6 +140,8 @@ class AudioPlayer:
         self._history: deque[AudioSource] = deque()
         self._encoders: set[asyncio.Task[None]] = set()
         self._is_closed: bool = False
+        self._loop: LoopMode = LoopMode.OFF
+        self._again: QueuedAudio | None = None
 
         self._event_pause: asyncio.Event = asyncio.Event()
         self._event_pause.set()
@@ -175,6 +188,16 @@ class AudioPlayer:
             return
 
         self._player_task = self._connection._client._tasks.create(self.__player_loop(), name="player_loop")
+
+    def __finish(self, source: AudioSource) -> None:
+        if self._loop is LoopMode.CURRENT and self._state is not AudioPlaybackState.STOPPING:
+            self._queue.appendleft(self._again)
+            return
+
+        if self._loop is LoopMode.QUEUE:
+            self._queue.append(self._again)
+
+        self.__add_history(source)
 
     def __generate_rtp(self) -> bytes:
         return struct.pack(
@@ -314,6 +337,7 @@ class AudioPlayer:
 
                 queued: QueuedAudio = self._queue.popleft()
                 self._current = queued.audio
+                self._again = QueuedAudio(queued.audio, AudioOrigin.LOOP)
                 self._state = AudioPlaybackState.BUFFERING if self._event_pause.is_set() else AudioPlaybackState.PAUSED
                 self._is_loading = True
                 self._is_rewinding = False
@@ -337,7 +361,7 @@ class AudioPlayer:
                 self._current = None
 
                 if not self._is_rewinding:
-                    self.__add_history(finished)
+                    self.__finish(finished)
 
                 await self.__send_silence()
                 await self._connection._gateway.set_speaking(False)
@@ -355,7 +379,12 @@ class AudioPlayer:
             return
 
     async def __preload(self) -> None:
-        queued: QueuedAudio | None = self._queue[0] if self._queue else None
+        if self._loop is LoopMode.CURRENT:
+            queued: QueuedAudio | None = self._again
+        elif self._queue:
+            queued = self._queue[0]
+        else:
+            queued = self._again if self._loop is LoopMode.QUEUE else None
 
         if queued is self._preloaded or not self._store.is_ending:
             return
@@ -591,6 +620,11 @@ class AudioPlayer:
         """If the player is currently playing audio."""
         return self._state is AudioPlaybackState.PLAYING
 
+    @property
+    def loop(self) -> LoopMode:
+        """What is repeated, which is nothing by default."""
+        return self._loop
+
     async def next(self) -> Result:
         """
         Skip the current audio, playing the next in queue, if any.
@@ -693,6 +727,9 @@ class AudioPlayer:
                 return Result.failed(ResultReason.EMPTY_HISTORY)
 
             last_track: AudioSource = self._history.pop()
+
+            if self._loop is LoopMode.QUEUE and self._queue and self._queue[-1].audio is last_track:
+                self._queue.pop()
 
             if self._current is not None and self._state in ACTIVE:
                 self._queue.appendleft(QueuedAudio(self._current, AudioOrigin.QUEUE))
@@ -822,6 +859,28 @@ class AudioPlayer:
             self._event_pause.set()
 
         return Result.succeeded()
+
+    def set_loop(self, mode: LoopMode) -> None:
+        """
+        Set what is repeated.
+        Audio that couldn't be played isn't.
+
+        Parameters
+        ----------
+        mode : LoopMode
+            What to repeat.
+
+        Raises
+        ------
+        TypeError
+            If `mode` is not `LoopMode`.
+        """
+
+        if not isinstance(mode, LoopMode):
+            error: str = "Provided mode must be `LoopMode`"
+            raise TypeError(error)
+
+        self._loop = mode
 
     def set_priority(
         self,
