@@ -277,6 +277,7 @@ class AudioPlayer:
         frames_per_second: int = int(1000 / Audio.FRAME_LENGTH)
         last_second: int = -1
 
+        muted_frames: int = 0
         start_time: float | None = None
         MAX_DRIFT: float = 0.050
 
@@ -304,7 +305,13 @@ class AudioPlayer:
             if start_time is None:
                 start_time = time.perf_counter() - (self._frames * frame_duration)
 
-            await self.__send_opus(self.__adjust_volume(opus))
+            if not self._connection._mute:
+                muted_frames = 0
+                await self.__send_opus(self.__adjust_volume(opus))
+            elif muted_frames < 5:
+                muted_frames += 1
+                await self.__send_opus(Audio.SILENCE)
+
             self._frames += 1
 
             now: float    = time.perf_counter()
