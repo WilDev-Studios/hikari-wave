@@ -41,6 +41,7 @@ __all__ = (
     "QueuedAudio",
 )
 
+
 logger: logging.Logger = logging.getLogger("wave.player")
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +67,12 @@ class AudioPlaybackState(IntEnum):
     STOPPING  = 4
     """Audio playback is being halted."""
 
+ACTIVE: tuple[AudioPlaybackState, ...] = (
+    AudioPlaybackState.BUFFERING,
+    AudioPlaybackState.PAUSED,
+    AudioPlaybackState.PLAYING,
+)
+
 class AudioPlayer:
     """Audio playback system."""
 
@@ -73,7 +80,7 @@ class AudioPlayer:
         "_connection", "_store",
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_priority",
-        "_state", "_player_task",
+        "_state", "_is_loading", "_player_task",
         "_queue", "_history", "_encoders", "_error",
         "_event_pause",
         "_lock",
@@ -106,6 +113,7 @@ class AudioPlayer:
         self._priority: bool = False
 
         self._state: AudioPlaybackState = AudioPlaybackState.IDLE
+        self._is_loading: bool = False
         self._player_task: asyncio.Task[None] | None = None
 
         self._queue: deque[QueuedAudio] = deque()
@@ -149,8 +157,15 @@ class AudioPlayer:
         }.get(self._state, ResultReason.INVALID)
 
     async def __player(self, origin: AudioOrigin) -> bool:
+        if self._state is AudioPlaybackState.STOPPING:
+            return False
+
         await self._connection._client._ffmpeg.submit(self._current, self._connection)
         await self._store.wait(frames=5)
+        await self._event_pause.wait()
+
+        if self._state is AudioPlaybackState.STOPPING:
+            return False
 
         if self._store.is_empty:
             logger.error("Skipping audio that couldn't be played")
@@ -165,6 +180,7 @@ class AudioPlayer:
             )
             return False
 
+        self._is_loading = False
         self._state = AudioPlaybackState.PLAYING
         await self._connection._gateway.set_speaking(True, self._priority)
 
@@ -243,6 +259,7 @@ class AudioPlayer:
             while True:
                 if not self._queue and self._current is None:
                     self._state = AudioPlaybackState.IDLE
+                    self._event_pause.set()
                     return
 
                 if not self._queue:
@@ -250,7 +267,8 @@ class AudioPlayer:
 
                 queued: QueuedAudio = self._queue.popleft()
                 self._current = queued.audio
-                self._state = AudioPlaybackState.BUFFERING
+                self._state = AudioPlaybackState.BUFFERING if self._event_pause.is_set() else AudioPlaybackState.PAUSED
+                self._is_loading = True
                 await self._store.clear()
                 self._error = None
                 self._frames = 0
@@ -307,6 +325,15 @@ class AudioPlayer:
         for _ in range(5):
             await self.__send_opus(b"\xF8\xFF\xFE")
             await asyncio.sleep(Audio.FRAME_LENGTH / 1000)
+
+    async def __skip(self) -> None:
+        self._state = AudioPlaybackState.STOPPING
+
+        for encoder in tuple(self._encoders):
+            encoder.cancel()
+
+        await self._store.store_frame(None, self._store._generation)
+        self._event_pause.set()
 
     def __skip_gap(self) -> None:
         now: float = time.perf_counter()
@@ -495,11 +522,10 @@ class AudioPlayer:
         """
 
         async with self._lock:
-            if self._state not in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
+            if self._state not in ACTIVE:
                 return Result.failed(self.__invalid_reason())
 
-            self._state = AudioPlaybackState.STOPPING
-            self._event_pause.set()
+            await self.__skip()
 
         return Result.succeeded()
 
@@ -514,14 +540,15 @@ class AudioPlayer:
         """
 
         async with self._lock:
-            if self._state != AudioPlaybackState.PLAYING:
+            if self._state not in (AudioPlaybackState.BUFFERING, AudioPlaybackState.PLAYING):
                 return Result.failed(self.__invalid_reason())
 
             self._state = AudioPlaybackState.PAUSED
             self._event_pause.clear()
 
-            await self.__send_silence()
-            await self._connection._gateway.set_speaking(False)
+            if not self._is_loading:
+                await self.__send_silence()
+                await self._connection._gateway.set_speaking(False)
 
         return Result.succeeded()
 
@@ -553,11 +580,13 @@ class AudioPlayer:
             raise TypeError(error)
 
         async with self._lock:
+            if self._queue and self._queue[0].origin is AudioOrigin.PLAY:
+                self._queue.popleft()
+
             self._queue.appendleft(QueuedAudio(source, AudioOrigin.PLAY))
 
-            if self._state in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
-                self._state = AudioPlaybackState.STOPPING
-                self._event_pause.set()
+            if self._state in ACTIVE:
+                await self.__skip()
             else:
                 self.__ensure_loop()
 
@@ -580,9 +609,8 @@ class AudioPlayer:
             last_track: AudioSource = self._history.pop()
             self._queue.appendleft(QueuedAudio(last_track, AudioOrigin.HISTORY))
 
-            if self._state in (AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED):
-                self._state = AudioPlaybackState.STOPPING
-                self._event_pause.set()
+            if self._state in ACTIVE:
+                await self.__skip()
             else:
                 self.__ensure_loop()
 
@@ -690,9 +718,12 @@ class AudioPlayer:
             if self._state != AudioPlaybackState.PAUSED:
                 return Result.failed(self.__invalid_reason())
 
-            await self._connection._gateway.set_speaking(True, self._priority)
+            if self._is_loading:
+                self._state = AudioPlaybackState.BUFFERING
+            else:
+                await self._connection._gateway.set_speaking(True, self._priority)
+                self._state = AudioPlaybackState.PLAYING
 
-            self._state = AudioPlaybackState.PLAYING
             self._event_pause.set()
 
         return Result.succeeded()
@@ -789,9 +820,7 @@ class AudioPlayer:
         async with self._lock:
             self._queue.clear()
 
-            finished: AudioSource | None = self._current if self._state in (
-                AudioPlaybackState.PLAYING, AudioPlaybackState.PAUSED, AudioPlaybackState.STOPPING,
-            ) else None
+            finished: AudioSource | None = None if self._is_loading else self._current
 
             tasks: list[asyncio.Task[None]] = list(self._encoders)
             if self._player_task:
@@ -804,6 +833,7 @@ class AudioPlayer:
 
             self._player_task = None
             self._current = None
+            self._is_loading = False
             self._frames = 0
             self._event_pause.set()
             self._state = AudioPlaybackState.IDLE
