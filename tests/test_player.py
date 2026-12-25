@@ -7,6 +7,7 @@ from hikariwave.audio.player import AudioPlaybackState
 from hikariwave.internal.constants import Audio, Opcode
 from hikariwave.internal.encrypt import Encrypt
 from hikariwave.internal.result import ResultReason
+from hikariwave.networking.server import VoiceServer
 
 import asyncio
 import pytest
@@ -162,5 +163,33 @@ def test_timestamps_include_silence_between_audio(server):
 
         assert headers[10][2] == headers[9][2] + 1
         assert 0.45 < gap < 1
+
+    with_player(server, test)
+
+def test_player_survives_unexpected_errors(server, monkeypatch):
+    async def test(player, bot):
+        send = VoiceServer.send
+        failures = [RuntimeError("unexpected")]
+
+        async def fail_once(voice, data):
+            if failures:
+                raise failures.pop()
+
+            await send(voice, data)
+
+        monkeypatch.setattr(VoiceServer, "send", fail_once)
+
+        await player.play(FakeSource())
+        await player.add_queue(FakeSource(5))
+        await player.wait(queue=True)
+
+        assert [name for name in bot.names() if name.startswith("Audio")] == [
+            "AudioBeginEvent", "AudioErrorEvent", "AudioBeginEvent", "AudioEndEvent",
+        ]
+        assert player.state is AudioPlaybackState.IDLE
+        assert not player._encoders
+
+        await player.play(FakeSource())
+        await until(lambda: player.is_playing)
 
     with_player(server, test)
