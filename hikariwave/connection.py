@@ -69,7 +69,7 @@ class VoiceConnection:
     __slots__ = (
         "_client", "_guild_id", "_channel_id", "_endpoint", "_session_id", "_token", "_config",
         "_ready", "_failure", "_online", "_new_server", "_moved", "_mute", "_deaf", "_server",
-        "_gateway", "_lock", "_state",
+        "_is_suppressed", "_gateway", "_lock", "_state",
         "_reports", "_report_task",
         "_ssrc", "_encryption_mode", "_decryption_mode", "_secret",
         "_player",
@@ -119,6 +119,7 @@ class VoiceConnection:
 
         self._mute: bool = False
         self._deaf: bool = False
+        self._is_suppressed: bool = False
         self._server: VoiceServer = VoiceServer(self)
         self._gateway: VoiceGateway = VoiceGateway(self)
         self._gateway.set_callback(Opcode.READY, self.__gateway_ready)
@@ -283,6 +284,10 @@ class VoiceConnection:
             error: str = "This connection is closed"
             raise ClientError(error)
 
+    async def __update_stage(self, **settings: bool) -> None:
+        self.__require_open()
+        await self._client._bot.rest.edit_my_voice_state(self._guild_id, self._channel_id, **settings)
+
     async def __update_voice_state(self, mute: bool, deaf: bool) -> None:
         self.__require_open()
 
@@ -343,6 +348,39 @@ class VoiceConnection:
         if self._state is ConnectionState.CONNECTED:
             self._reports.put_nowait(ReconnectSignal())
 
+    async def become_listener(self) -> None:
+        """
+        Move the bot to the audience of a Stage channel, or withdraw its request to speak.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        hikari.BadRequestError
+            If this isn't a Stage channel.
+        """
+
+        await self.__update_stage(suppress=True, request_to_speak=False)
+
+    async def become_speaker(self) -> None:
+        """
+        Make the bot a speaker in a Stage channel.
+        Until then, nobody there hears its audio.
+        This needs the `MUTE_MEMBERS` permission.
+        Without it, use `request_to_speak()`.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        hikari.BadRequestError
+            If this isn't a Stage channel.
+        hikari.ForbiddenError
+            If the bot doesn't have permission.
+        """
+
+        await self.__update_stage(suppress=False)
+
     @property
     def channel_id(self) -> hikari.Snowflake:
         """The ID of the voice channel this connection manages."""
@@ -379,6 +417,11 @@ class VoiceConnection:
     def is_mute(self) -> bool:
         """If the bot muted itself, so nobody hears its audio."""
         return self._mute
+
+    @property
+    def is_suppressed(self) -> bool:
+        """If nobody hears the bot, since it's in the audience of a Stage channel or isn't allowed to speak."""
+        return self._is_suppressed
 
     @property
     def latency(self) -> float | None:
@@ -428,6 +471,23 @@ class VoiceConnection:
     def player(self) -> AudioPlayer:
         """The audio player responsible for managing all audio playback."""
         return self._player
+
+    async def request_to_speak(self) -> None:
+        """
+        Raise the bot's hand in a Stage channel, so that a moderator can make it a speaker.
+        `is_suppressed` becomes `False` once they do.
+
+        Raises
+        ------
+        ClientError
+            If this connection is closed.
+        hikari.BadRequestError
+            If this isn't a Stage channel.
+        hikari.ForbiddenError
+            If the bot doesn't have the `REQUEST_TO_SPEAK` permission.
+        """
+
+        await self.__update_stage(request_to_speak=True)
 
     def set_config(self, config: Config) -> None:
         """

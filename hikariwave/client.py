@@ -125,6 +125,7 @@ class VoiceClient:
                 return
 
             connection._session_id = event.state.session_id
+            connection._is_suppressed = event.state.is_suppressed
 
             if event.state.channel_id != connection._channel_id:
                 self.__follow(connection, event.state.channel_id)
@@ -193,6 +194,7 @@ class VoiceClient:
                 server_update.token,
             )
             connection._mute, connection._deaf = mute, deaf
+            connection._is_suppressed = state_update.state.is_suppressed
             await connection._connect()
 
             self._connections[guild_id] = connection
