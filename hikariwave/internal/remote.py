@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from hikariwave.internal.download import download
+from hikariwave.internal.playlist import (
+    follow_playlist,
+    is_playlist,
+)
 from typing import TYPE_CHECKING
 
 import asyncio
@@ -27,6 +31,7 @@ class RemoteFile:
         "_loop", "_task",
         "_chunks", "_buffer", "_offset",
         "_position", "_size", "_closed",
+        "_following",
     )
 
     def __init__(self, audio: AudioInput, refresh: Callable[[], Awaitable[AudioInput]]) -> None:
@@ -58,6 +63,8 @@ class RemoteFile:
         self._size: int | None = None
         self._closed: bool = False
 
+        self._following: bool = False
+
     @property
     def can_seek(self) -> bool:
         """If the server allows starting from anywhere in the file."""
@@ -85,6 +92,13 @@ class RemoteFile:
 
             if not self._buffer:
                 return b""
+
+            if not self._offset and not self._following and is_playlist(self._buffer):
+                await self._chunks.aclose()
+                self._chunks = follow_playlist(self._url, self._headers, self._renew)
+                self._following = True
+                self._buffer = b""
+                self._size = None
 
         start: int = self._position - self._offset
         data: bytes = self._buffer[start:start + size]

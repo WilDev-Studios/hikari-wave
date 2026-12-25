@@ -141,6 +141,7 @@ def test_youtube_link_is_used_once_available(monkeypatch):
     ({"url": "quick", "vcodec": "none", "protocol": "https"}, "quick"),
     ({"url": "video", "vcodec": "avc1"}, "slow"),
     ({"url": "playlist", "vcodec": "none", "protocol": "m3u8_native"}, "slow"),
+    ({"url": "quick", "vcodec": "avc1", "protocol": "m3u8_native", "is_live": True}, "quick"),
     (RuntimeError("unavailable"), "slow"),
 ])
 def test_youtube_is_asked_the_quick_way_first(monkeypatch, quick, expected):
@@ -214,3 +215,19 @@ def test_stereo_opus_is_preferred(available, expected):
         }, download=False)
 
     assert info["url"] == f"https://media/{expected}"
+
+def test_livestreams_use_the_smallest_video():
+    yt_dlp = pytest.importorskip("yt_dlp")
+
+    with yt_dlp.YoutubeDL({"quiet": True, **youtube_module.FORMAT_OPTIONS}) as ydl:
+        info = ydl.process_ie_result({
+            "id": "id", "title": "title", "extractor": "test", "extractor_key": "Test", "is_live": True, "formats": [
+                {
+                    "format_id": str(height), "url": f"https://media/{height}", "vcodec": "avc1", "acodec": acodec,
+                    "height": height, "protocol": "m3u8_native", "ext": "mp4",
+                }
+                for height, acodec in ((144, "mp4a.40.5"), (240, "mp4a.40.5"), (360, "mp4a.40.2"), (1080, "mp4a.40.2"))
+            ],
+        }, download=False)
+
+    assert info["url"] == "https://media/360"

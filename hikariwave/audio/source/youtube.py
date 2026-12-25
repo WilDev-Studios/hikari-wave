@@ -37,7 +37,7 @@ __all__ = ("YouTubeAudioSource",)
 logger: logging.Logger = logging.getLogger("wave.youtube")
 
 FORMAT_OPTIONS: dict[str, Any] = {
-    "format": "bestaudio/best",
+    "format": "bestaudio/best[height<=360][acodec^='mp4a.40.2']/best",
     "format_sort": ["lang", "channels:2", "acodec:opus"],
 }
 MAX_METADATA_LOOKUPS: int = 3
@@ -208,7 +208,10 @@ class YouTubeAudioSource(AudioSource):
             except Exception as e:
                 log_exception(e)
 
-            if info and (info.get("vcodec", "none") != "none" or info.get("protocol", "https") != "https"):
+            if info and not info.get("is_live") and (
+                info.get("vcodec", "none") != "none" or
+                info.get("protocol", "https") != "https"
+            ):
                 info = None
 
         if not info:

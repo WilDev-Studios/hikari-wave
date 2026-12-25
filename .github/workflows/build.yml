@@ -41,7 +41,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install pip --upgrade
-        python -m pip install -e ".[youtube]" pytest
+        python -m pip install -e ".[youtube]" pytest pytest-xdist
 
     - name: Test
       run: pytest
