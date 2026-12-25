@@ -19,8 +19,9 @@ SSRC = 99
 KEY = bytes([1] * 32)
 
 
-def make_packet(sequence: int, opus: bytes = b"opus") -> bytes:
-    header = struct.pack(">BBHII", 0x80, 0x78, sequence, sequence * Audio.SAMPLES_PER_FRAME, SSRC)
+def make_packet(sequence: int, opus: bytes = b"opus", *, frame: int | None = None) -> bytes:
+    timestamp = (sequence if frame is None else frame) * Audio.SAMPLES_PER_FRAME & Audio.BIT_32U
+    header = struct.pack(">BBHII", 0x80, 0x78, sequence, timestamp, SSRC)
     return getattr(Encrypt, f"encrypt_{ENCRYPTION_MODE}")(KEY, sequence, header, opus)
 
 
@@ -71,7 +72,7 @@ def test_undecryptable_packets_are_skipped(server):
         voice._rtp_packet(make_packet(2)[:-6] + b"broken")
         voice._rtp_packet(make_packet(3))
         await until(lambda: "MemberSpeechEvent" in bot.names())
-        assert bot.events[-1].opus == [b"opus", b"opus"]
+        assert bot.events[-1].opus == [b"opus", Audio.SILENCE, b"opus"]
 
     with_receiver(test)
 
@@ -149,3 +150,26 @@ def test_latency_is_never_negative(server):
         await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
+
+@pytest.mark.parametrize("packets,expected", [
+    pytest.param([(1, 1), (3, 3), (2, 2)], "123", id="late"),
+    pytest.param([(2, 2), (1, 1), (3, 3)], "123", id="late-first"),
+    pytest.param([(1, 1), (2, 2), (2, 2), (3, 3)], "123", id="repeated"),
+    pytest.param([(1, 1), (4, 4)], "1__4", id="lost"),
+    pytest.param([(1, 1), (2, 5), (3, 6)], "1___23", id="pause"),
+    pytest.param([(1, 1), (2, 5_000), (3, 5_001)], "123", id="wrong-timestamp"),
+    pytest.param([(1, 5), (2, 2), (3, 3)], "123", id="older-timestamp"),
+    pytest.param([(65534, -1), (0, 1), (65535, 0), (2, 3)], "450_2", id="numbers-start-over"),
+])
+def test_speech_is_put_together_correctly(server, packets, expected):
+    async def test(voice, bot):
+        for sequence, frame in packets:
+            voice._rtp_packet(make_packet(sequence, str(sequence)[-1].encode(), frame=frame))
+
+        await until(lambda: "MemberSpeechEvent" in bot.names())
+        event = bot.events[-1]
+
+        assert "".join("_" if opus == Audio.SILENCE else opus.decode() for opus in event.opus) == expected
+        assert event.duration == len(expected) * 0.02
+
+    with_receiver(test)

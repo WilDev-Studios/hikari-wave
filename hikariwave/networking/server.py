@@ -31,10 +31,36 @@ __all__ = ()
 
 
 KEEP_ALIVE_INTERVAL: float = 5.0
+MAX_GAP_FRAMES: int = 1000 // Audio.FRAME_LENGTH
 MAX_SPEECH_FRAMES: int = 5 * 60 * 1000 // Audio.FRAME_LENGTH
 WARNING_INTERVAL: float = 10.0
 
 logger: logging.Logger = logging.getLogger("wave.server")
+
+def _join_packets(packets: dict[int, tuple[int, bytes]]) -> list[bytes]:
+    if not packets:
+        return []
+
+    first: int = next(iter(packets))
+    half: int = Audio.BIT_16U // 2 + 1
+    ordered: list[int] = sorted(packets, key=lambda sequence: ((sequence - first + half) & Audio.BIT_16U) - half)
+
+    opus: list[bytes] = []
+    previous: int | None = None
+
+    for sequence in ordered:
+        timestamp, packet = packets[sequence]
+
+        if previous is not None:
+            gap: int = round(((timestamp - previous) & Audio.BIT_32U) / Audio.SAMPLES_PER_FRAME) - 1
+
+            if 0 < gap <= MAX_GAP_FRAMES:
+                opus.extend([Audio.SILENCE] * gap)
+
+        opus.append(packet)
+        previous = timestamp
+
+    return opus
 
 class Protocol(asyncio.DatagramProtocol):
     """Background UDP protocol for communication with Discord's voice servers."""
@@ -185,7 +211,7 @@ class VoiceServer:
         self._stats: dict[SSRC, RTPStats] = {}
         self._warned: dict[tuple[SSRC, VoiceWarningType], float] = {}
 
-        self._buffers: dict[SSRC, list[bytes]] = {}
+        self._buffers: dict[SSRC, dict[int, tuple[int, bytes]]] = {}
 
     async def _discover_ip(self) -> tuple[str, int]:
         ATTEMPTS: int = 5
@@ -232,7 +258,7 @@ class VoiceServer:
         return external_ip, external_port
 
     def _emit_speech(self, ssrc: SSRC) -> None:
-        opus: list[bytes] = self._buffers.pop(ssrc, [])
+        opus: list[bytes] = _join_packets(self._buffers.pop(ssrc, {}))
         cache: Cache = self._connection._client._cache
 
         channel: VoiceChannelMetadata | None = cache.get_channel_metadata(self._connection._channel_id)
@@ -269,7 +295,7 @@ class VoiceServer:
         if not self._connection._client._cache.check_ssrc_connected(ssrc):
             return
 
-        if self._connection._config._record:
+        if self._connection._config._record and seq not in self._buffers.get(ssrc, ()):
             try:
                 opus: bytes | None = self._connection._decryption_mode(self._connection._secret, data)
             except Exception as e:
@@ -282,8 +308,8 @@ class VoiceServer:
             if opus is None:
                 return
 
-            buffer: list[bytes] = self._buffers.setdefault(ssrc, [])
-            buffer.append(opus)
+            buffer: dict[int, tuple[int, bytes]] = self._buffers.setdefault(ssrc, {})
+            buffer[seq] = (timestamp, opus)
 
             if len(buffer) >= MAX_SPEECH_FRAMES:
                 self._emit_speech(ssrc)

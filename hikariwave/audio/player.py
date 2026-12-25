@@ -328,7 +328,7 @@ class AudioPlayer:
 
     async def __send_silence(self) -> None:
         for _ in range(5):
-            await self.__send_opus(b"\xF8\xFF\xFE")
+            await self.__send_opus(Audio.SILENCE)
             await asyncio.sleep(Audio.FRAME_LENGTH / 1000)
 
     async def __skip(self) -> None:
