@@ -21,9 +21,11 @@ from hikariwave.internal.download import (
 from hikariwave.internal.remote import RemoteFile
 
 try:
-    from hikariwave_codec import Encoder, UnsupportedAudioError
+    from hikariwave_codec import Encoder, UnsupportedAudioError, VolumeFilter
 except ImportError:
     Encoder = None
+    UnsupportedAudioError = None
+    VolumeFilter = None
 
 if TYPE_CHECKING:
     from hikariwave.audio.source import AudioInput
@@ -42,7 +44,7 @@ _threads: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=64, thread_name_pr
 async def _run(function: Callable[..., Any], *args: Any) -> Any:
     return await asyncio.get_running_loop().run_in_executor(_threads, function, *args)
 
-def _get_scale(volume: float | str) -> float:
+def get_scale(volume: float | str) -> float:
     if isinstance(volume, str):
         return 10 ** (float(volume.removesuffix("dB")) / 20)
 
@@ -121,7 +123,7 @@ async def transcode(
     settings: dict[str, Any] = {
         "bitrate": int(bitrate.removesuffix("k")) * 1000,
         "channels": channels,
-        "volume": _get_scale(volume),
+        "volume": get_scale(volume),
     }
 
     try:

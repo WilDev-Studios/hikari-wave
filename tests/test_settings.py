@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fakes import CHANNEL_ID, GUILD_ID, FakeSource, make_client, until
+from hikariwave.audio import ffmpeg as ffmpeg_module
 from hikariwave.audio.ffmpeg import FFmpegProcess, FFmpegWorker
 from hikariwave.config import BufferConfig, BufferMode, Config, EncoderConfig
 from hikariwave.internal.result import ResultReason
@@ -62,6 +63,7 @@ def test_volume_order(server, monkeypatch, source_volume, player_volume, expecte
         raise OSError("not starting FFmpeg")
 
     monkeypatch.setattr(FFmpegProcess, "start", start)
+    monkeypatch.setattr(ffmpeg_module, "VolumeFilter", None)
 
     async def test(connection, _):
         connection.set_config(Config(volume=0.7))
