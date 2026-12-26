@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hikariwave.event.events.base import WaveEvent
-from hikariwave.event.types import AudioOrigin
+from hikariwave.event.types import (
+    AudioEndReason,
+    AudioOrigin,
+)
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -46,6 +49,9 @@ class AudioElapsedEvent(AudioEvent):
 @dataclass(frozen=True, init=False, slots=True)
 class AudioEndEvent(AudioEvent):
     """Dispatched when audio stops playing in a voice channel."""
+
+    reason: AudioEndReason
+    """Why this audio stopped playing."""
 
 @dataclass(frozen=True, init=False, slots=True)
 class AudioErrorEvent(AudioEvent):

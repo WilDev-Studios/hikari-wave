@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from fakes import CHANNEL_ID, GUILD_ID, RTP_HEADER_SIZE, FakeSource, make_client, until
 from hikariwave.audio.player import AudioPlaybackState
+from hikariwave.event import (
+    AudioEndEvent,
+    AudioEndReason,
+)
 from hikariwave.internal.constants import Audio, Opcode
 from hikariwave.internal.encrypt import Encrypt
 from hikariwave.internal.result import ResultReason
@@ -191,5 +195,34 @@ def test_player_survives_unexpected_errors(server, monkeypatch):
 
         await player.play(FakeSource())
         await until(lambda: player.is_playing)
+
+    with_player(server, test)
+
+def test_end_events_say_why(server):
+    async def test(player, bot):
+        async def play_and(action):
+            await player.play(FakeSource())
+            await until(lambda: player.is_playing)
+            await action()
+            await until(lambda: not player.is_playing or player.current is not None)
+
+        await player.play(FakeSource(3))
+        await player.wait()
+
+        await play_and(player.next)
+        await player.wait(queue=True)
+        await play_and(lambda: player.play(FakeSource()))
+        await until(lambda: bot.names().count("AudioBeginEvent") == 4)
+        await player.previous()
+        await until(lambda: bot.names().count("AudioBeginEvent") == 5)
+        await player.stop()
+
+        assert [event.reason for event in bot.events if isinstance(event, AudioEndEvent)] == [
+            AudioEndReason.FINISHED,
+            AudioEndReason.SKIPPED,
+            AudioEndReason.REPLACED,
+            AudioEndReason.SKIPPED,
+            AudioEndReason.STOPPED,
+        ]
 
     with_player(server, test)
