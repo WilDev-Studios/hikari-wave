@@ -7,7 +7,7 @@ For full details, click a specific version.
     If you ever come across an issue during our `alpha`/`beta` stage, **please** notify us ASAP.
     We want to weed out as much issues as possible before our `1.0.0` release.
 
-## 0.9.0 (UNRELEASED)
+## 0.9.0 (December 26th, 2026)
 
 - Every guaranteed format, YouTube, web radio, and livestreams now play without FFmpeg on Windows and Linux (64-bit).
 - Players can seek, repeat, insert, move, and wait for audio, and change the volume while it plays.
