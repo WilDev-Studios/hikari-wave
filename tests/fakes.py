@@ -183,7 +183,7 @@ class FakeBot(hikari.GatewayBot):
     def cache(self):
         return SimpleNamespace(get_voice_states_view_for_channel=lambda _, channel_id: {
             member_id: make_state(member_id, channel_id) for member_id in self.members.get(channel_id, ())
-        })
+        }, get_guild_channel=lambda _: None)
 
     def get_me(self):
         return SimpleNamespace(id=BOT_ID)

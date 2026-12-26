@@ -27,6 +27,7 @@ from hikariwave.internal.helpers import (
     to_snowflake,
     verify_type,
 )
+from hikariwave.internal.permissions import explain_refusal
 from hikariwave.internal.tasks import TaskManager
 from types import MappingProxyType
 from typing import (
@@ -294,7 +295,9 @@ class VoiceClient:
                 ),
             )
         except TimeoutError as e:
-            error: str = "Voice server/state update timed out"
+            reason: str = explain_refusal(self._bot, guild_id, channel_id)
+            error: str = f"Discord didn't let the bot join the channel. {reason}"
+
             raise GatewayError(error) from e
 
     async def __start(
@@ -692,8 +695,9 @@ class VoiceClient:
                     await connection._moved.wait()
             except TimeoutError as e:
                 connection._moving_until = 0.0
+                reason: str = explain_refusal(self._bot, connection._guild_id, channel_id)
+                error: str = f"Discord didn't move the bot to the channel. {reason}"
 
-                error: str = "Discord didn't move the bot, which may not be allowed to join that channel"
                 raise GatewayError(error) from e
 
         if self._connections.get(connection._guild_id) is not connection:

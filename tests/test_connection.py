@@ -538,3 +538,17 @@ def test_connecting_too_early_or_late_is_explained(server):
             await client.connect(GUILD_ID, CHANNEL_ID)
 
     asyncio.run(run())
+
+def test_refused_connection_is_explained(server):
+    async def run():
+        client = await make_client()
+
+        async def never_answer(*_, **__):
+            raise TimeoutError
+
+        client._bot.wait_for = never_answer
+
+        with pytest.raises(GatewayError, match="Check that both IDs are right"):
+            await client.connect(GUILD_ID, CHANNEL_ID)
+
+    asyncio.run(run())
