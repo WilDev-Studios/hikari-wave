@@ -150,6 +150,20 @@ class YouTubePartialVideo:
         """The title of the video."""
         return self._title
 
+    def to_source(self) -> YouTubeAudioSource:
+        """
+        Create an audio source to play this video.
+
+        Returns
+        -------
+        YouTubeAudioSource
+            The audio source.
+        """
+
+        source: YouTubeAudioSource = YouTubeAudioSource(self.url, name=self.title or None)
+        source._duration = self.duration
+        return source
+
     @property
     def url(self) -> str:
         """The URL of the video page."""
@@ -292,7 +306,7 @@ class _YouTubeInternal:
 
             source: YouTubeAudioSource = YouTubeAudioSource(
                 url,
-                connection=connection,
+                connection=connection or player.connection,
                 name=entry.get("title") or None,
             )
             source._duration = entry.get("duration")
@@ -370,7 +384,7 @@ class YouTube:
         autoplay : bool
             If provided, controls if the player should automatically play the first queued audio if the player isn't playing anything.
         connection : VoiceConnection | None
-            If provided, the connection to interface all generated sources with to allow for further functionality like event dispatching.
+            If provided, the connection that all generated sources send events for, instead of the player's.
         limit : int | None
             If provided, the maximum amount of audio to queue.
         shuffle : bool

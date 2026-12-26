@@ -16,7 +16,10 @@ from hikariwave.event.events.audio import (
     AudioEndEvent,
     AudioErrorEvent,
 )
-from hikariwave.event.types import AudioOrigin
+from hikariwave.event.types import (
+    AudioEndReason,
+    AudioOrigin,
+)
 from hikariwave.config import validate_volume
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.dev import log_exception
@@ -104,8 +107,8 @@ class AudioPlayer:
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_volume_filter", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
-        "_queue", "_history", "_encoders", "_is_closed", "_loop", "_again", "_playing", "_changed",
-        "_has_seeked", "_event_pause",
+        "_queue", "_history", "_encoders", "_end_reason", "_is_closed", "_loop", "_again",
+        "_playing", "_changed", "_has_seeked", "_event_pause",
         "_lock",
     )
 
@@ -148,6 +151,7 @@ class AudioPlayer:
         self._queue: deque[QueuedAudio] = deque()
         self._history: deque[AudioSource] = deque()
         self._encoders: set[asyncio.Task[None]] = set()
+        self._end_reason: AudioEndReason = AudioEndReason.FINISHED
         self._is_closed: bool = False
         self._loop: LoopMode = LoopMode.OFF
         self._again: QueuedAudio | None = None
@@ -159,6 +163,9 @@ class AudioPlayer:
         self._event_pause.set()
 
         self._lock: asyncio.Lock = asyncio.Lock()
+
+    def __repr__(self) -> str:
+        return f"AudioPlayer(state={self._state.name}, current={self._current!r}, queued={len(self._queue)})"
 
     def __add_history(self, source: AudioSource) -> None:
         self._history.append(source)
@@ -253,6 +260,7 @@ class AudioPlayer:
                 self._state = AudioPlaybackState.BUFFERING if self._event_pause.is_set() else AudioPlaybackState.PAUSED
                 self._is_loading = True
                 self._is_rewinding = False
+                self._end_reason = AudioEndReason.FINISHED
                 self._frames = 0
                 self._volume_filter = None
                 self._has_seeked = False
@@ -285,6 +293,7 @@ class AudioPlayer:
                     audio=finished,
                     channel_id=self._connection._channel_id,
                     guild_id=self._connection._guild_id,
+                    reason=self._end_reason,
                 )
                 self.__set_ended()
 
@@ -500,8 +509,9 @@ class AudioPlayer:
         self._preloaded = None
         self.__set_ended()
 
-    async def __skip(self) -> None:
+    async def __skip(self, reason: AudioEndReason = AudioEndReason.SKIPPED) -> None:
         self._state = AudioPlaybackState.STOPPING
+        self._end_reason = reason
 
         for encoder in self._encoders - self._preload_encoders:
             encoder.cancel()
@@ -820,7 +830,7 @@ class AudioPlayer:
             self._queue.appendleft(QueuedAudio(source, AudioOrigin.PLAY))
 
             if self._state in ACTIVE:
-                await self.__skip()
+                await self.__skip(AudioEndReason.REPLACED)
             else:
                 self.__ensure_loop()
 
@@ -1105,7 +1115,7 @@ class AudioPlayer:
         """
 
         if volume is None:
-            self._volume = self._connection._config._volume
+            self._volume = None
         elif isinstance(volume, (float, int, str)):
             self._volume = validate_volume(volume)
         else:
@@ -1221,14 +1231,15 @@ class AudioPlayer:
                 audio=finished,
                 channel_id=self._connection._channel_id,
                 guild_id=self._connection._guild_id,
+                reason=AudioEndReason.STOPPED,
             )
 
         return Result.succeeded()
 
     @property
-    def volume(self) -> float | str | None:
-        """The current volume of the player."""
-        return self._volume
+    def volume(self) -> float | int | str:
+        """The current volume of the player, which is the connection's volume unless it was changed."""
+        return self._connection._config._volume if self._volume is None else self._volume
 
     async def wait(self, *, queue: bool = False) -> None:
         """

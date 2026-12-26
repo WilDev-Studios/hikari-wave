@@ -66,10 +66,15 @@ class AudioSource:
     """
     Base audio source implementation.
 
-    To create a custom source, inherit from this class, call `super().__init__()`, and override `resolve`.
+    To create a custom source, inherit from this class and override `resolve`.
     """
 
+    _bitrate: str | None = None
+    _channels: int | None = None
     _content: bytearray | bytes | memoryview | str | None = None
+    _duration: float | None = None
+    _name: str | None = None
+    _volume: float | str | None = None
 
     def __init__(
         self,
@@ -118,6 +123,9 @@ class AudioSource:
             return object.__hash__(self)
 
         return hash((type(self), self._content))
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(name={self.name!r}, duration={self.duration!r})"
 
     @property
     def bitrate(self) -> str | None:

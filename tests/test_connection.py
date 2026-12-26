@@ -556,3 +556,30 @@ def test_refused_connection_is_explained(server):
         assert "TimeoutError" not in "".join(traceback.format_exception(error.value))
 
     asyncio.run(run())
+
+def test_connecting_twice_gives_the_same_connection(server):
+    async def run():
+        client = await make_client()
+
+        first, second = await asyncio.gather(*(client.connect(GUILD_ID, CHANNEL_ID) for _ in range(2)))
+        assert first is second
+        assert await client.connect(GUILD_ID, CHANNEL_ID) is first
+        assert client._bot.names().count("BotJoinEvent") == 1
+
+        with pytest.raises(ClientError, match="move"):
+            await client.connect(GUILD_ID, OTHER_CHANNEL_ID)
+
+        await client.disconnect(guild_id=GUILD_ID)
+
+        # Giving up on joining doesn't affect others who are waiting
+        first, second = (asyncio.create_task(client.connect(GUILD_ID, CHANNEL_ID)) for _ in range(2))
+        await asyncio.sleep(0)
+
+        with pytest.raises(ClientError, match="joining"):
+            await client.connect(GUILD_ID, OTHER_CHANNEL_ID)
+
+        second.cancel()
+        assert await first is client.get_connection(guild_id=GUILD_ID)
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())

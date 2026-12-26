@@ -25,6 +25,7 @@ from hikariwave.event.events import (
     WaveEvent,
 )
 from hikariwave.event.types import (
+    AudioEndReason,
     AudioOrigin,
     VoiceWarningType,
 )
@@ -33,6 +34,7 @@ __all__ = (
     "AudioBeginEvent",
     "AudioElapsedEvent",
     "AudioEndEvent",
+    "AudioEndReason",
     "AudioErrorEvent",
     "AudioEvent",
     "AudioMediaEvent",

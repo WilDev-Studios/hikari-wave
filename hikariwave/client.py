@@ -167,6 +167,9 @@ class VoiceClient:
         if bot.is_alive and bot.get_me():
             self.__accept()
 
+    def __repr__(self) -> str:
+        return f"VoiceClient(connections={list(self._connections.values())!r})"
+
     def __accept(self) -> None:
         if self._accepting:
             return
@@ -307,17 +310,20 @@ class VoiceClient:
         mute: bool,
         deaf: bool,
     ) -> VoiceConnection:
-        if guild_id in self._connecting:
-            error: str = "A connection to this guild is already being opened"
+        is_first: bool = guild_id not in self._connecting
+
+        if is_first:
+            self._connecting[guild_id] = (channel_id, asyncio.create_task(
+                self.__connect(guild_id, channel_id, mute, deaf), name="client-connect",
+            ))
+
+        joining_id, task = self._connecting[guild_id]
+        if joining_id != channel_id:
+            error: str = "The bot is already joining another channel of this guild"
             raise ClientError(error)
 
-        task: asyncio.Task[VoiceConnection] = asyncio.create_task(
-            self.__connect(guild_id, channel_id, mute, deaf), name="client-connect",
-        )
-        self._connecting[guild_id] = (channel_id, task)
-
         try:
-            return await task
+            return await (task if is_first else asyncio.shield(task))
         except asyncio.CancelledError:
             if task.cancelled() and not asyncio.current_task().cancelling():
                 error: str = "Disconnected before the connection was ready"
@@ -325,7 +331,8 @@ class VoiceClient:
 
             raise
         finally:
-            self._connecting.pop(guild_id, None)
+            if is_first:
+                self._connecting.pop(guild_id, None)
 
     async def __teardown(
         self,
@@ -452,6 +459,7 @@ class VoiceClient:
     ) -> VoiceConnection:
         """
         Connect to a voice channel.
+        If the bot is already in this channel, or already joining it, you get that same connection.
 
         Parameters
         ----------
@@ -474,7 +482,7 @@ class VoiceClient:
         ------
         ClientError
             - If the bot hasn't started yet, or the voice client is closed.
-            - If an active connection to this guild/channel already exists.
+            - If the bot is already in, or joining, another channel of this guild.
         GatewayError
             If Discord doesn't respond in time or the voice server can't be reached.
         TypeError
@@ -493,8 +501,11 @@ class VoiceClient:
 
         verify_type(deaf, bool, "deaf")
 
-        if guild_id in self._connections:
-            error: str = "An active connection to this guild/channel already exists"
+        if connection := self._connections.get(guild_id):
+            if connection._channel_id == channel_id:
+                return connection
+
+            error: str = "The bot is already in another channel of this guild. Use `move()` to change channels"
             raise ClientError(error)
 
         logger.info(

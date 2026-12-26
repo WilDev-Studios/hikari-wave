@@ -141,6 +141,9 @@ class VoiceConnection:
 
         self._player: AudioPlayer = AudioPlayer(self)
 
+    def __repr__(self) -> str:
+        return f"VoiceConnection(guild_id={self._guild_id}, channel_id={self._channel_id}, state={self.state.name})"
+
     async def __gateway_ready(self, payload: GatewayReadyPayload) -> None:
         self._ssrc = payload.ssrc
 

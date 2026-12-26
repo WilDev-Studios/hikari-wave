@@ -125,9 +125,9 @@ class YouTubeAudioSource(AudioSource):
         channels : int | None
             If provided, the amount of channels this source plays with.
         connection : VoiceConnection | None
-            If provided, the connection to use for interfacing with events. Required to dispatch certain source-related events.
+            If provided, the connection to send `AudioMediaEvent` and `AudioMetadataEvent` for, before this source is played. Playing it sets this automatically.
         name : str | None
-            If provided, an internal name used for display purposes.
+            If provided, a name used for display purposes, instead of the video's title.
         volume : float | str | None
             If provided, overrides the player's set/default volume. Can be scaled (`0.5`, `1.0`, `2.0`, etc.) or dB-based (`-3dB`, etc.).
 
@@ -285,9 +285,13 @@ class YouTubeAudioSource(AudioSource):
             )
 
     @property
+    def channel(self) -> str | None:
+        """The name of the channel that uploaded the video, if discovered."""
+        return self._metadata.get("channel") or self._metadata.get("uploader")
+
+    @property
     def connection(self) -> VoiceConnection | None:
-        """
-        The interfaced voice connection, if provided during initialization."""
+        """The voice connection this source sends events for: the last one it was played in, or the one provided."""
         return self._connection
 
     @property
@@ -304,6 +308,11 @@ class YouTubeAudioSource(AudioSource):
     def metadata(self) -> dict[str, Any]:
         """The metadata of the YouTube media provided, if discovered - Use `resolve_metadata` or `resolve_media` to attain if not discovered."""
         return self._metadata.copy()
+
+    @property
+    def name(self) -> str | None:
+        """The name assigned to this source for display purposes, or otherwise the video's title, if discovered."""
+        return self._name or self.title
 
     async def resolve(self, *, refresh: bool = False) -> AudioInput:
         """
@@ -391,6 +400,21 @@ class YouTubeAudioSource(AudioSource):
         await asyncio.shield(self._metadata_task)
 
         return self.metadata
+
+    @property
+    def thumbnail(self) -> str | None:
+        """The URL of the video's thumbnail, if discovered."""
+
+        if thumbnail := self._metadata.get("thumbnail"):
+            return thumbnail
+
+        thumbnails: list[dict[str, Any]] = self._metadata.get("thumbnails") or []
+        return thumbnails[-1].get("url") if thumbnails else None
+
+    @property
+    def title(self) -> str | None:
+        """The title of the video, if discovered - Use `resolve_metadata` to attain if not discovered."""
+        return self._metadata.get("title")
 
     @property
     def url_media(self) -> str | None:

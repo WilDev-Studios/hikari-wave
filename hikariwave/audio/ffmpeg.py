@@ -10,6 +10,7 @@ from hikariwave.audio.passthrough import pass_through
 from hikariwave.audio.source import (
     AudioInput,
     AudioSource,
+    YouTubeAudioSource,
 )
 from hikariwave.audio.transcode import (
     VolumeFilter,
@@ -424,6 +425,9 @@ class FFmpegPool:
         self._workers.add(worker)
         connection: VoiceConnection = store._connection
         generation: int = store._generation
+
+        if isinstance(source, YouTubeAudioSource):
+            source._connection = connection
 
         async def _run() -> None:
             try:
