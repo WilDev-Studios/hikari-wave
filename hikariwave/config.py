@@ -160,7 +160,7 @@ class BufferConfig:
 
     __slots__ = ("_mode", "_duration",)
 
-    def __init__(self, mode: BufferMode = BufferMode.MEMORY, *, duration: int = None) -> None:
+    def __init__(self, mode: BufferMode = BufferMode.MEMORY, *, duration: int | None = None) -> None:
         """
         Create a new frame storage buffer configuration.
 
@@ -169,11 +169,8 @@ class BufferConfig:
         mode : BufferMode
             The frame storage buffer mode - `DISK` is recommended for most devices, `MEMORY` is set by default as it's expected behavior (all audio stored in RAM).
         duration : int
-            If `mode` is `BufferMode`.`DISK`, configures the amount of seconds of audio to be stored in each chunk file. `15-30` seconds is recommended, with lower values better for low-RAM and higher for high-RAM.
-
-        Note
-        ----
-        If `mode` is `BufferMode`.`DISK`, `duration` must be specified.
+            If `mode` is `BufferMode`.`DISK`, configures the amount of seconds of audio to be stored in each chunk file, `20` by default.
+            `15-30` seconds is recommended, with lower values better for low-RAM and higher for high-RAM.
 
         Raises
         ------
@@ -181,7 +178,6 @@ class BufferConfig:
             - If `mode` is not `BufferMode`.
             - If `duration` is provided and is not `int`.
         ValueError
-            - If `mode` is `BufferMode`.`DISK` and `duration` is not provided.
             - If `duration` is provided and is less than `1` while `mode` is `BufferMode.DISK`.
         """
 
@@ -194,18 +190,17 @@ class BufferConfig:
             raise TypeError(error)
 
         if mode == BufferMode.DISK and duration is None:
-            error: str = "Duration must be provided when `BufferMode` is `DISK`"
-            raise ValueError(error)
+            duration = 20
 
-        if duration and duration < 1 and mode == BufferMode.DISK:
+        if duration is not None and duration < 1 and mode == BufferMode.DISK:
             error: str = "Provided duration must be at least 1"
             raise ValueError(error)
 
         self._mode: BufferMode = mode
-        self._duration: int = duration
+        self._duration: int | None = duration
 
     @property
-    def duration(self) -> int:
+    def duration(self) -> int | None:
         """If provided, the amount of seconds of audio each buffer cache file contains."""
         return self._duration
 
@@ -237,7 +232,28 @@ class EncoderConfig:
             The maximum amount of spawned encoder processes per logical CPU/processor core.
         max_total : int
             The maximum amount of spawned encoder processes that can exist at any one time.
+
+        Raises
+        ------
+        TypeError
+            - If `max_per_core` or `max_total` are not `int`.
+            - If `path` is not `str`.
+        ValueError
+            If `max_per_core` or `max_total` are not at least `1`.
         """
+
+        for name, value in (("max_per_core", max_per_core), ("max_total", max_total)):
+            if not isinstance(value, int):
+                error: str = f"Provided {name} must be `int`"
+                raise TypeError(error)
+
+            if value < 1:
+                error: str = f"Provided {name} must be at least `1`"
+                raise ValueError(error)
+
+        if not isinstance(path, str):
+            error: str = "Provided path must be `str`"
+            raise TypeError(error)
 
         self._max_core: int = max_per_core
         self._max_total: int = max_total
@@ -276,11 +292,11 @@ class Config:
         self,
         *,
         bitrate: str = "96k",
-        buffer: BufferConfig = None,
+        buffer: BufferConfig | None = None,
         channels: int = 2,
-        encoder: EncoderConfig = None,
-        max_history: int = None,
-        max_queue: int = None,
+        encoder: EncoderConfig | None = None,
+        max_history: int | None = None,
+        max_queue: int | None = None,
         record: bool = False,
         volume: float | int | str = 1.0,
     ) -> None:
@@ -292,15 +308,15 @@ class Config:
         bitrate : str
             If provided, the playback bitrate of all audio in KB/s.
             Audio that is already Opus keeps its own bitrate.
-        buffer : BufferConfig
+        buffer : BufferConfig | None
             If provided, the frame storage buffer configuration.
         channels : int
             If provided, the amount of audio channels that are used.
-        encoder : EncoderConfig
+        encoder : EncoderConfig | None
             If provided, the audio encoding system configuration.
-        max_history : int
+        max_history : int | None
             If provided, the maximum amount of audio sources recorded in audio player history.
-        max_queue : int
+        max_queue : int | None
             If provided, the maximum amount of audio sources that can be in audio player queues.
         record : bool
             If provided, sets if you can collect/handle/record members' voice packets and handle via `MemberSpeechEvent`.

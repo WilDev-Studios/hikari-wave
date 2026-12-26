@@ -104,3 +104,32 @@ def test_buffer_changes_apply_to_the_next_audio(server, tmp_path):
 def test_encoder_settings_can_be_read():
     encoder = EncoderConfig(path="other-ffmpeg")
     assert Config(encoder=encoder).encoder is encoder
+
+def test_config_defaults_and_mistakes():
+    Config(buffer=None, encoder=None, max_history=None, max_queue=None)
+    assert BufferConfig(BufferMode.DISK).duration == 20
+
+    for mistake in ({"max_total": 0}, {"max_per_core": -1}):
+        with pytest.raises(ValueError, match="at least `1`"):
+            EncoderConfig(**mistake)
+
+    for mistake in ({"max_total": "8"}, {"path": 5}):
+        with pytest.raises(TypeError):
+            EncoderConfig(**mistake)
+
+
+def test_player_volume_is_the_one_in_use(server):
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        assert connection.player.volume == 1.0
+
+        connection.player.set_volume(0.5)
+        assert connection.player.volume == 0.5
+
+        connection.player.set_volume(None)
+        connection.set_config(Config(volume=0.25))
+        assert connection.player.volume == 0.25
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())

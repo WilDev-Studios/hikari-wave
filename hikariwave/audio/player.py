@@ -1112,7 +1112,7 @@ class AudioPlayer:
         """
 
         if volume is None:
-            self._volume = self._connection._config._volume
+            self._volume = None
         elif isinstance(volume, (float, int, str)):
             self._volume = validate_volume(volume)
         else:
@@ -1234,9 +1234,9 @@ class AudioPlayer:
         return Result.succeeded()
 
     @property
-    def volume(self) -> float | str | None:
-        """The current volume of the player."""
-        return self._volume
+    def volume(self) -> float | int | str:
+        """The current volume of the player, which is the connection's volume unless it was changed."""
+        return self._connection._config._volume if self._volume is None else self._volume
 
     async def wait(self, *, queue: bool = False) -> None:
         """
