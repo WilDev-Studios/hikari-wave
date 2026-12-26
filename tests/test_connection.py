@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeSocket, FakeSource, make_client, make_state, until
+from fakes import CHANNEL_ID, GUILD_ID, MEMBER_ID, OTHER_CHANNEL_ID, FakeBot, FakeSocket, FakeSource, make_client, make_state, until
 from hikariwave.client import VoiceClient
 from hikariwave.config import Config
 from hikariwave.internal.constants import Opcode
@@ -15,6 +15,7 @@ import fakes
 import hikari
 import pytest
 import struct
+import traceback
 
 REAL_VOICE_SERVER_CONNECT = VoiceServer.connect
 
@@ -485,5 +486,73 @@ def test_connection_without_heartbeat_answers_is_replaced(server, monkeypatch):
         await client.connect(GUILD_ID, CHANNEL_ID)
         await until(lambda: "VoiceReconnectEvent" in client._bot.names())
         await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
+
+def test_guilds_and_channels_can_be_objects(server):
+    class Thing(hikari.Unique):
+        def __init__(self, id):
+            self._id = id
+
+        @property
+        def id(self):
+            return self._id
+
+    async def run():
+        client = await make_client()
+        guild, channel = Thing(GUILD_ID), Thing(CHANNEL_ID)
+
+        connection = await client.connect(guild, channel)
+        assert client.get_connection(guild_id=guild) is connection
+        assert client.get_connection(channel_id=channel) is connection
+        await client.move(Thing(OTHER_CHANNEL_ID), guild_id=guild)
+        await client.disconnect(channel_id=Thing(OTHER_CHANNEL_ID))
+
+        with pytest.raises(TypeError, match="guild_id must be `int` or a `hikari` object, not `str`"):
+            await client.connect("1", CHANNEL_ID)
+
+    asyncio.run(run())
+
+def test_missing_intent_is_explained():
+    VoiceClient._VoiceClient__instance = None
+    bot = FakeBot()
+    bot.intents = hikari.Intents.GUILDS
+
+    with pytest.raises(ClientError, match="GUILD_VOICE_STATES"):
+        VoiceClient(bot)
+
+    bot.intents |= hikari.Intents.GUILD_VOICE_STATES
+    VoiceClient(bot)
+
+def test_connecting_too_early_or_late_is_explained(server):
+    async def run():
+        VoiceClient._VoiceClient__instance = None
+        client = VoiceClient(FakeBot())
+
+        with pytest.raises(ClientError, match="hasn't started yet"):
+            await client.connect(GUILD_ID, CHANNEL_ID)
+
+        await client._bot.fire(hikari.StartedEvent)
+        await client.close()
+
+        with pytest.raises(ClientError, match="closed"):
+            await client.connect(GUILD_ID, CHANNEL_ID)
+
+    asyncio.run(run())
+
+def test_refused_connection_is_explained(server):
+    async def run():
+        client = await make_client()
+
+        async def never_answer(*_, **__):
+            raise TimeoutError
+
+        client._bot.wait_for = never_answer
+
+        with pytest.raises(GatewayError, match="Check that both IDs are right") as error:
+            await client.connect(GUILD_ID, CHANNEL_ID)
+
+        assert len(error.traceback) == 2
+        assert "TimeoutError" not in "".join(traceback.format_exception(error.value))
 
     asyncio.run(run())

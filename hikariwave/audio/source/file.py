@@ -38,7 +38,7 @@ class FileAudioSource(AudioSource):
 
     def __init__(
         self,
-        filepath: str,
+        filepath: str | os.PathLike[str],
         duration: float | None = None,
         *,
         bitrate: str | None = None,
@@ -51,7 +51,7 @@ class FileAudioSource(AudioSource):
 
         Parameters
         ----------
-        filepath : str
+        filepath : str | os.PathLike[str]
             The filepath to the audio file.
         duration : float | None
             If provided, the duration of this source - Required if using player timestamp properties/fields.
@@ -64,23 +64,19 @@ class FileAudioSource(AudioSource):
         volume : float | str | None
             If provided, overrides the player's set/default volume. Can be scaled (`0.5`, `1.0`, `2.0`, etc.) or dB-based (`-3dB`, etc.).
 
-        Warning
-        -------
-        This source is intended primarily for testing, development, and simple use cases.
-        For production, URL-based or other sources are recommended.
-        Some fields and properties cannot be reliably retrieved without excessive dependencies.
-
         Raises
         ------
+        FileNotFoundError
+            If `filepath` is not found as a file on the system.
         TypeError
-            - If `filepath` is not `str`.
+            - If `filepath` is not `str` or `os.PathLike`.
             - If `duration` is provided and not `float`.
             - If `bitrate` is provided and not `str`.
             - If `channels` is provided and not `int`.
             - If `name` is provided and not `str`.
             - If `volume` is provided and not `float` or `str`.
         ValueError
-            - If `filepath` is empty or is not found as a file on the system.
+            - If `filepath` is empty.
             - If `duration` is provided and is not greater than `0`.
             - If `bitrate` is provided, and is not between `6k` and `510k`.
             - If `channels` is provided and not `1` or `2`.
@@ -88,7 +84,11 @@ class FileAudioSource(AudioSource):
             - If `volume` is provided and is either a `float` and is not positive or a `str` and does not end with `dB`, contain a number, or (if provided) doesn't begin with `-` or `+`.
         """
 
-        self._content: str = validate_content(filepath, "filepath", (str,))
+        self._content: str = validate_content(
+            os.fspath(filepath) if isinstance(filepath, os.PathLike) else filepath,
+            "filepath",
+            (str,),
+        )
         self._duration: float | None = validate_duration(duration) if duration is not None else None
 
         self._bitrate: str | None = validate_bitrate(bitrate) if bitrate is not None else None

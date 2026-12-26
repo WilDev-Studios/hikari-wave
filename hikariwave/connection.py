@@ -452,7 +452,7 @@ class VoiceConnection:
 
     async def move(
         self,
-        channel_id: hikari.Snowflakeish,
+        channel_id: hikari.SnowflakeishOr[hikari.PartialChannel],
         *,
         mute: bool | None = None,
         deaf: bool | None = None,
@@ -462,8 +462,8 @@ class VoiceConnection:
 
         Parameters
         ----------
-        channel_id : hikari.Snowflakeish
-            The ID of the voice channel to move to.
+        channel_id : hikari.SnowflakeishOr[hikari.PartialChannel]
+            The ID of/or the voice channel to move to.
         mute : bool | None
             If the bot should be muted. If not provided, this stays the same.
         deaf : bool | None

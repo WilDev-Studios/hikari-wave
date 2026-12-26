@@ -4,6 +4,7 @@ __all__ = (
     "ClientError",
     "GatewayError",
     "ServerError",
+    "SourceError",
     "WaveError",
 )
 
@@ -18,3 +19,6 @@ class GatewayError(WaveError):
 
 class ServerError(WaveError):
     """Raised when an error occurs with a voice system server."""
+
+class SourceError(WaveError):
+    """Raised when the audio of a source can't be found or read."""

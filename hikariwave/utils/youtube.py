@@ -4,6 +4,7 @@ from hikariwave.audio.player import AudioPlayer
 from hikariwave.audio.source.youtube import (
     YT,
     YouTubeAudioSource,
+    get_source_error,
     require_youtube,
 )
 from hikariwave.internal.dev import log_exception
@@ -258,7 +259,11 @@ class _YouTubeInternal:
             with YT({"extract_flat": True, "skip_download": True, "quiet": True,}) as ydl:
                 return ydl.extract_info(url, False)
 
-        info: dict[str, Any] = await asyncio.to_thread(extract)
+        try:
+            info: dict[str, Any] = await asyncio.to_thread(extract)
+        except Exception as e:
+            raise get_source_error(e) from e
+
         if not info:
             return []
 
@@ -323,8 +328,15 @@ class _YouTubeInternal:
             error: str = "Provided limit must be at least `1`"
             raise ValueError(error)
 
-        with YT({"extract_flat": True, "skip_download": True, "quiet": True,}) as ydl:
-            info: dict[str, Any] = ydl.extract_info(f"ytsearch{limit}:{query}", False)
+        try:
+            with YT({
+                "extract_flat": True,
+                "skip_download": True,
+                "quiet": True,
+            }) as ydl:
+                info: dict[str, Any] = ydl.extract_info(f"ytsearch{limit}:{query}", False)
+        except Exception as e:
+            raise get_source_error(e) from e
 
         if not info:
             return None
@@ -371,6 +383,8 @@ class YouTube:
 
         Raises
         ------
+        SourceError
+            If YouTube can't be reached, or doesn't have this.
         TypeError
             - If `player` is not `AudioPlayer`.
             - If `url` is not `str`.
@@ -403,6 +417,8 @@ class YouTube:
 
         Raises
         ------
+        SourceError
+            If YouTube can't be reached, or doesn't have this.
         TypeError
             - If `query` is not a `str`.
             - If `limit` is provided and not `int`.
@@ -432,6 +448,8 @@ class YouTube:
 
         Raises
         ------
+        SourceError
+            If YouTube can't be reached, or doesn't have this.
         TypeError
             - If `query` is not a `str`.
             - If `limit` is provided and not `int`.

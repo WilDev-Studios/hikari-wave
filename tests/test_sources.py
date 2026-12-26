@@ -7,8 +7,12 @@ import pytest
 import threading
 import time
 
-from hikariwave.audio.source import URLAudioSource, YouTubeAudioSource
+from fakes import CHANNEL_ID, GUILD_ID, make_client
+from hikariwave.audio.ffmpeg import FFmpegPool
+from hikariwave.audio.source import FileAudioSource, URLAudioSource, YouTubeAudioSource
 from hikariwave.audio.source import youtube as youtube_module
+from hikariwave.internal.error import SourceError
+from hikariwave.utils import youtube as utils_module
 from hikariwave.utils.youtube import YouTube, YouTubeSearchResult
 
 
@@ -254,3 +258,48 @@ def test_cancelling_one_lookup_keeps_the_others(monkeypatch, name):
         assert len(lookups) == 1
 
     asyncio.run(run())
+
+@pytest.mark.parametrize("message,expected", [
+    ("ERROR: [youtube] dQw4w9WgXcQ: Private video", "Private video"),
+    ("\x1b[0;31mERROR:\x1b[0m [youtube] a-b_c: Video unavailable", "Video unavailable"),
+    ("ERROR: Unsupported URL; please report this issue on https://github.com", "Unsupported URL"),
+    ("", "ValueError"),
+])
+def test_youtube_errors_are_readable(server, caplog, monkeypatch, message, expected):
+    def extract_info(*_):
+        raise ValueError(message)
+
+    monkeypatch.setattr(FakeYouTube, "extract_info", extract_info)
+    monkeypatch.setattr(utils_module, "YT", FakeYouTube)
+
+    async def run():
+        for lookup in (YouTubeAudioSource("a").resolve_metadata(), YouTubeAudioSource("a").resolve(), YouTube.search("a")):
+            with pytest.raises(SourceError) as error:
+                await lookup
+
+            assert str(error.value) == expected
+
+        client = await make_client()
+        client._ffmpeg = FFmpegPool(1, 1)
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        await connection.player.play(YouTubeAudioSource("a", name="Song"))
+        await connection.player.wait()
+
+        assert [record.getMessage() for record in caplog.records] == [f"Skipping `Song`: {expected}"]
+        assert not caplog.records[0].exc_info
+        assert isinstance(client._bot.events[-1].error, SourceError)
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
+
+def test_files_can_be_paths(tmp_path):
+    path = tmp_path / "song.mp3"
+    path.write_bytes(b"audio")
+    assert FileAudioSource(path) == FileAudioSource(str(path))
+    assert FileAudioSource(path).filepath == str(path)
+
+    with pytest.raises(FileNotFoundError):
+        FileAudioSource(tmp_path / "missing.mp3")
+
+    with pytest.raises(TypeError, match="filepath must be `str`, not `int`"):
+        FileAudioSource(5)

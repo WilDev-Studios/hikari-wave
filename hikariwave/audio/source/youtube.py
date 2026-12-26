@@ -4,6 +4,7 @@ from typing import Any, TYPE_CHECKING
 from weakref import WeakKeyDictionary
 import asyncio
 import logging
+import re
 import time
 
 from hikariwave.audio.source.base import (
@@ -22,6 +23,7 @@ from hikariwave.event.events.audio import (
     AudioMetadataEvent,
 )
 from hikariwave.internal.dev import log_exception
+from hikariwave.internal.error import SourceError
 
 try:
     from yt_dlp.YoutubeDL import YoutubeDL as YT
@@ -36,6 +38,7 @@ __all__ = ("YouTubeAudioSource",)
 
 logger: logging.Logger = logging.getLogger("wave.youtube")
 
+ERROR_PREFIX: re.Pattern[str] = re.compile(r"^(\x1b\[[\d;]*m)*ERROR:(\x1b\[[\d;]*m)*\s*(\[[^\]]+\]\s*)?([\w-]+: )?")
 FORMAT_OPTIONS: dict[str, Any] = {
     "format": "bestaudio/best[height<=360][acodec^='mp4a.40.2']/best",
     "format_sort": ["lang", "channels:2", "acodec:opus"],
@@ -62,6 +65,14 @@ class _Logger:
         if "JavaScript runtime" in message and not _Logger.warned:
             _Logger.warned = True
             logger.warning("Deno isn't installed, so some YouTube audio can't be played: https://deno.com")
+
+def get_source_error(error: Exception) -> SourceError:
+    """Turn an error from `yt-dlp` into a readable one."""
+
+    log_exception(error)
+
+    message: str = ERROR_PREFIX.sub("", str(error)).split("; please report this issue")[0]
+    return SourceError(message or type(error).__name__)
 
 def require_youtube() -> None:
     """Raise a helpful error if the optional YouTube support isn't installed."""
@@ -215,7 +226,10 @@ class YouTubeAudioSource(AudioSource):
                 info = None
 
         if not info:
-            info = await asyncio.to_thread(extract, False)
+            try:
+                info = await asyncio.to_thread(extract, False)
+            except Exception as e:
+                raise get_source_error(e) from e
 
         self._resolved_at = time.monotonic()
         self._available_at = info.get("available_at") or 0
@@ -250,7 +264,10 @@ class YouTubeAudioSource(AudioSource):
         )
 
         async with slots:
-            info: dict[str, Any] = await asyncio.to_thread(extract)
+            try:
+                info: dict[str, Any] = await asyncio.to_thread(extract)
+            except Exception as e:
+                raise get_source_error(e) from e
 
         if not self._metadata:
             self._set_metadata(info)
@@ -325,6 +342,11 @@ class YouTubeAudioSource(AudioSource):
         -------
         str
             The internal video media URL used for playback.
+
+        Raises
+        ------
+        SourceError
+            If the video can't be found.
         """
 
         if self._media_task and not self._media_task.done():
@@ -350,6 +372,11 @@ class YouTubeAudioSource(AudioSource):
         -------
         dict[str, Any]
             The metadata of this video, once discovered.
+
+        Raises
+        ------
+        SourceError
+            If the video can't be found.
         """
 
         if self._metadata_task and not self._metadata_task.done():
