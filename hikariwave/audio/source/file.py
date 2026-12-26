@@ -17,15 +17,7 @@ import os
 __all__ = ("FileAudioSource",)
 
 class FileAudioSource(AudioSource):
-    """
-    File audio source implementation.
-
-    Warning
-    -------
-    This source is intended primarily for testing, development, and simple use cases.
-    For production, URL-based or other sources are recommended.
-    Some fields and properties cannot be reliably retrieved without excessive dependencies.
-    """
+    """File audio source implementation."""
 
     __slots__ = (
         "_content",

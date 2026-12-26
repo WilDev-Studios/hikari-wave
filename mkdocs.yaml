@@ -41,6 +41,7 @@ plugins:
             annotations_path: source
             docstring_style: numpy
             docstring_section_style: spacy
+            filters: public
             inherited_members: true
             merge_init_into_class: true
             separate_signature: true
@@ -59,6 +60,8 @@ markdown_extensions:
   - admonition
   - pymdownx.details
   - pymdownx.superfences
+  - pymdownx.tasklist:
+      custom_checkbox: true
 
 extra:
   generator: false
@@ -74,49 +77,31 @@ nav:
     - Music Bot: pages/guides/music-bot.md
     - Recording Speech: pages/guides/recording.md
     - Audio Sources: pages/guides/sources.md
+    - Events: pages/guides/events.md
     - Hosting: pages/guides/hosting.md
+    - Common Problems: pages/guides/problems.md
   - API Reference:
     - Index: pages/api/index.md
-    - hikariwave.audio:
-      - ~.ffmpeg: pages/api/audio/ffmpeg.md
-      - ~.player: pages/api/audio/player.md
-      - ~.source:
-        - ~.base: pages/api/audio/source/base.md
-        - ~.buffer: pages/api/audio/source/buffer.md
-        - ~.file: pages/api/audio/source/file.md
-        - ~.url: pages/api/audio/source/url.md
-        - ~.youtube: pages/api/audio/source/youtube.md
-      - ~.store: pages/api/audio/store.md
-    - hikariwave.client: pages/api/client.md
-    - hikariwave.config: pages/api/config.md
-    - hikariwave.connection: pages/api/connection.md
-    - hikariwave.event:
-      - ~.events:
-        - ~.audio: pages/api/event/events/audio.md
-        - ~.base: pages/api/event/events/base.md
-        - ~.bot: pages/api/event/events/bot.md
-        - ~.member: pages/api/event/events/member.md
-        - ~.voice: pages/api/event/events/voice.md
-      - ~.factory: pages/api/event/factory.md
-      - ~.types: pages/api/event/types.md
-    - hikariwave.impl:
-      - ~.cache: pages/api/impl/cache.md
-    - hikariwave.internal:
-      - ~.constants: pages/api/internal/constants.md
-      - ~.dave: pages/api/internal/dave.md
-      - ~.dev: pages/api/internal/dev.md
-      - ~.encrypt: pages/api/internal/encrypt.md
-      - ~.error: pages/api/internal/error.md
-      - ~.helpers: pages/api/internal/helpers.md
-      - ~.result: pages/api/internal/result.md
-      - ~.signal: pages/api/internal/signal.md
-      - ~.tasks: pages/api/internal/tasks.md
-      - ~.websocket: pages/api/internal/websocket.md
-    - hikariwave.networking:
-      - ~.gateway: pages/api/networking/gateway.md
-      - ~.server: pages/api/networking/server.md
-    - hikariwave.utils:
-      - ~.youtube: pages/api/utils/youtube.md
+    - Client: pages/api/client.md
+    - Connection: pages/api/connection.md
+    - Player: pages/api/audio/player.md
+    - Audio Sources:
+      - Base: pages/api/audio/source/base.md
+      - Buffer: pages/api/audio/source/buffer.md
+      - File: pages/api/audio/source/file.md
+      - URL: pages/api/audio/source/url.md
+      - YouTube: pages/api/audio/source/youtube.md
+    - Configuration: pages/api/config.md
+    - Events:
+      - Base: pages/api/event/events/base.md
+      - Audio: pages/api/event/events/audio.md
+      - Bot: pages/api/event/events/bot.md
+      - Member: pages/api/event/events/member.md
+      - Voice: pages/api/event/events/voice.md
+      - Types: pages/api/event/types.md
+    - Results: pages/api/internal/result.md
+    - Errors: pages/api/internal/error.md
+    - YouTube Utilities: pages/api/utils/youtube.md
   - Changelog:
     - Index: pages/changelog/index.md
     - 0.9.0: pages/changelog/0.9.0.md

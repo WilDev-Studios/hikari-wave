@@ -32,7 +32,7 @@ async def play(interaction: hikari.CommandInteraction) -> str:
         if not result or not result.videos:
             return "Nothing found."
 
-        source = hikariwave.YouTubeAudioSource(result.videos[0].url, name=result.videos[0].title)
+        source = result.videos[0].to_source()
 
     connection = voice.get_connection(guild_id=interaction.guild_id)
     if not connection:
@@ -126,7 +126,7 @@ Everything below is on [`AudioPlayer`](../api/audio/player.md), which each conne
 
 | To | Use |
 |----|-----|
-| Show what's playing | `player.current`, `player.elapsed`, and `player.remaining` |
+| Show what's playing | `player.current.name`, `player.elapsed`, and `player.remaining` |
 | Show the queue | `player.queue` |
 | Repeat a song or the queue | `player.set_loop(hikariwave.LoopMode.CURRENT)` or `QUEUE` |
 | Change the volume | `player.set_volume(0.5)` or `player.set_volume("-6dB")` |

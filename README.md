@@ -49,6 +49,12 @@ pip install hikari-wave
 On Windows and Linux (64-bit), that's all you need for every [supported format](#supported-formats).
 On macOS, or for other formats, also install [FFmpeg](https://ffmpeg.org/download.html).
 
+This page describes the newest version. If it's still a pre-release (like `0.9.0a1`), install that version by name:
+
+```bash
+pip install "hikari-wave>=0.9.0a1"
+```
+
 ### YouTube Support
 
 ```bash
@@ -59,30 +65,30 @@ You'll also need [Deno](https://deno.com). Without it, some YouTube audio can't 
 
 ## Quick Start
 
-Create a basic voice client bot:
+This bot joins and plays `test.mp3` when you join a voice channel:
 
 ```python
 import hikari
 import hikariwave
 
+
 bot = hikari.GatewayBot("TOKEN")
 voice = hikariwave.VoiceClient(bot)
+
+@bot.listen()
+async def on_join(event: hikariwave.MemberJoinEvent) -> None:
+    if event.get_connection():
+        return  # Already in a voice channel
+
+    connection = await voice.connect(event.guild_id, event.channel_id)
+    await connection.player.play(hikariwave.FileAudioSource("test.mp3"))
 
 bot.run()
 ```
 
-Connect to a channel and play audio when you join a channel:
+The bot needs the `View Channel`, `Connect`, and `Speak` permissions.
 
-```python
-@bot.listen()
-async def on_join(event: hikariwave.MemberJoinEvent):
-    connection = await voice.connect(event.guild_id, event.channel_id)
-    source = hikariwave.FileAudioSource("test.mp3")
-
-    await connection.player.play(source)
-```
-
-That's it.
+That's it. Next, make a complete [music bot](https://hikari-wave.wildevstudios.net/en/latest/pages/guides/music-bot/), or see [common problems](https://hikari-wave.wildevstudios.net/en/latest/pages/guides/problems/) if something doesn't work.
 
 ## Implemented Features
 
@@ -114,7 +120,9 @@ Guides and the full API reference are available at:
 - [Music Bot](https://hikari-wave.wildevstudios.net/en/latest/pages/guides/music-bot/)
 - [Recording Speech](https://hikari-wave.wildevstudios.net/en/latest/pages/guides/recording/)
 - [Audio Sources](https://hikari-wave.wildevstudios.net/en/latest/pages/guides/sources/)
+- [Events](https://hikari-wave.wildevstudios.net/en/latest/pages/guides/events/)
 - [Hosting](https://hikari-wave.wildevstudios.net/en/latest/pages/guides/hosting/)
+- [Common Problems](https://hikari-wave.wildevstudios.net/en/latest/pages/guides/problems/)
 
 ## Library Lifecycle
 
