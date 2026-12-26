@@ -49,12 +49,6 @@ pip install hikari-wave
 On Windows and Linux (64-bit), that's all you need for every [supported format](#supported-formats).
 On macOS, or for other formats, also install [FFmpeg](https://ffmpeg.org/download.html).
 
-This page describes the newest version. If it's still a pre-release (like `0.9.0a1`), install that version by name:
-
-```bash
-pip install "hikari-wave>=0.9.0a1"
-```
-
 ### YouTube Support
 
 ```bash

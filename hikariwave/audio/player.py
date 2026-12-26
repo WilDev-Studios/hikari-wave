@@ -107,8 +107,8 @@ class AudioPlayer:
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_volume_filter", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
-        "_queue", "_history", "_encoders", "_end_reason", "_is_closed", "_loop", "_again",
-        "_playing", "_changed", "_has_seeked", "_event_pause",
+        "_queue", "_history", "_encoders", "_begun", "_end_reason", "_is_closed", "_loop",
+        "_again", "_playing", "_changed", "_has_seeked", "_event_pause",
         "_lock",
     )
 
@@ -151,6 +151,7 @@ class AudioPlayer:
         self._queue: deque[QueuedAudio] = deque()
         self._history: deque[AudioSource] = deque()
         self._encoders: set[asyncio.Task[None]] = set()
+        self._begun: AudioSource | None = None
         self._end_reason: AudioEndReason = AudioEndReason.FINISHED
         self._is_closed: bool = False
         self._loop: LoopMode = LoopMode.OFF
@@ -201,6 +202,19 @@ class AudioPlayer:
         self._preload_encoders = set()
         self._preloaded = None
         await self._spare.clear()
+
+    def __emit_end(self, reason: AudioEndReason) -> None:
+        if self._begun is None:
+            return
+
+        self._connection._client._event_factory.emit(
+            AudioEndEvent,
+            audio=self._begun,
+            channel_id=self._connection._channel_id,
+            guild_id=self._connection._guild_id,
+            reason=reason,
+        )
+        self._begun = None
 
     def __ensure_loop(self) -> None:
         if self._player_task is not None and not self._player_task.done():
@@ -288,13 +302,7 @@ class AudioPlayer:
                 await self.__send_silence()
                 await self._connection._gateway.set_speaking(False)
 
-                self._connection._client._event_factory.emit(
-                    AudioEndEvent,
-                    audio=finished,
-                    channel_id=self._connection._channel_id,
-                    guild_id=self._connection._guild_id,
-                    reason=self._end_reason,
-                )
+                self.__emit_end(self._end_reason)
                 self.__set_ended()
 
                 if self._queue:
@@ -339,6 +347,7 @@ class AudioPlayer:
         self._state = AudioPlaybackState.PLAYING
         await self._connection._gateway.set_speaking(True, self._priority)
 
+        self._begun = self._current
         self._connection._client._event_factory.emit(
             AudioBeginEvent,
             audio=self._current,
@@ -483,15 +492,11 @@ class AudioPlayer:
             await asyncio.sleep(Audio.FRAME_LENGTH / 1000)
 
     def __set_ended(self) -> None:
-        """Wake everything that uses `wait()`."""
-
         self._playing = None
         self._changed.set()
         self._changed = asyncio.Event()
 
     def __set_failed(self, error: Exception) -> None:
-        """Get ready for the next audio after an unexpected error."""
-
         if self._current and self._playing:
             self._connection._client._event_factory.emit(
                 AudioErrorEvent,
@@ -501,6 +506,9 @@ class AudioPlayer:
                 guild_id=self._connection._guild_id,
                 origin=self._playing.origin,
             )
+            self._begun = None
+
+        self.__emit_end(self._end_reason)
 
         for encoder in self._encoders:
             encoder.cancel()
@@ -1204,7 +1212,7 @@ class AudioPlayer:
         async with self._lock:
             self._queue.clear()
 
-            finished: AudioSource | None = None if self._is_loading else self._current
+            reason: AudioEndReason = AudioEndReason.STOPPED if self._current else self._end_reason
 
             tasks: list[asyncio.Task[None]] = list(self._encoders)
             if self._player_task:
@@ -1225,14 +1233,7 @@ class AudioPlayer:
             await self._store.clear()
             await self.__drop_preload()
 
-        if finished:
-            self._connection._client._event_factory.emit(
-                AudioEndEvent,
-                audio=finished,
-                channel_id=self._connection._channel_id,
-                guild_id=self._connection._guild_id,
-                reason=AudioEndReason.STOPPED,
-            )
+            self.__emit_end(reason)
 
         return Result.succeeded()
 

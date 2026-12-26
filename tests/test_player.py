@@ -11,6 +11,7 @@ from hikariwave.event import (
 from hikariwave.internal.constants import Audio, Opcode
 from hikariwave.internal.encrypt import Encrypt
 from hikariwave.internal.result import ResultReason
+from hikariwave.networking.gateway import VoiceGateway
 from hikariwave.networking.server import VoiceServer
 
 import asyncio
@@ -224,5 +225,41 @@ def test_end_events_say_why(server):
             AudioEndReason.SKIPPED,
             AudioEndReason.STOPPED,
         ]
+
+    with_player(server, test)
+
+@pytest.mark.parametrize("skipped", [True, False])
+def test_stopping_right_after_audio_still_ends_it(server, skipped):
+    async def test(player, bot):
+        await player.play(FakeSource(1000 if skipped else 5))
+        await until(lambda: player.is_playing)
+
+        if skipped:
+            await player.next()
+
+        # The last moment of silence is still being sent
+        await until(lambda: player.current is None)
+        await player.stop()
+
+        reasons = [event.reason for event in bot.events if isinstance(event, AudioEndEvent)]
+        assert reasons == [AudioEndReason.SKIPPED if skipped else AudioEndReason.FINISHED]
+
+    with_player(server, test)
+
+
+def test_audio_that_never_began_has_no_end(server, monkeypatch):
+    set_speaking = VoiceGateway.set_speaking
+
+    async def slow(*args):
+        await asyncio.sleep(0.2)
+        await set_speaking(*args)
+
+    monkeypatch.setattr(VoiceGateway, "set_speaking", slow)
+
+    async def test(player, bot):
+        await player.play(FakeSource())
+        await until(lambda: player.is_playing)
+        await player.stop()
+        assert "AudioEndEvent" not in bot.names()
 
     with_player(server, test)

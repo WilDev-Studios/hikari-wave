@@ -90,4 +90,4 @@ If you turned off parts of `hikari`'s cache, members who were in the channel bef
 
 ### `remaining` and `progress` are always `0.0`
 
-They need the duration of the source. YouTube finds it by itself, and the others take a `duration`.'
+They need the duration of the source. YouTube finds it by itself, and the others take a `duration`.
