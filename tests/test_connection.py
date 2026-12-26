@@ -15,6 +15,7 @@ import fakes
 import hikari
 import pytest
 import struct
+import traceback
 
 REAL_VOICE_SERVER_CONNECT = VoiceServer.connect
 
@@ -548,7 +549,10 @@ def test_refused_connection_is_explained(server):
 
         client._bot.wait_for = never_answer
 
-        with pytest.raises(GatewayError, match="Check that both IDs are right"):
+        with pytest.raises(GatewayError, match="Check that both IDs are right") as error:
             await client.connect(GUILD_ID, CHANNEL_ID)
+
+        assert len(error.traceback) == 2
+        assert "TimeoutError" not in "".join(traceback.format_exception(error.value))
 
     asyncio.run(run())

@@ -294,11 +294,11 @@ class VoiceClient:
                     lambda e: e.guild_id == guild_id and e.state.channel_id == channel_id and e.state.user_id == self._bot_id,
                 ),
             )
-        except TimeoutError as e:
+        except TimeoutError:
             reason: str = explain_refusal(self._bot, guild_id, channel_id)
             error: str = f"Discord didn't let the bot join the channel. {reason}"
 
-            raise GatewayError(error) from e
+            raise GatewayError(error) from None
 
     async def __start(
         self,
@@ -501,7 +501,10 @@ class VoiceClient:
             f"Connecting to a voice channel: GuildID={guild_id}, ChannelID={channel_id}, Mute={mute}, Deaf={deaf}"
         )
 
-        return await self.__start(guild_id, channel_id, mute, deaf)
+        try:
+            return await self.__start(guild_id, channel_id, mute, deaf)
+        except GatewayError as e:
+            raise e.with_traceback(None) from e.__cause__
 
     @property
     def connections(self) -> Mapping[GuildID, VoiceConnection]:
@@ -693,12 +696,12 @@ class VoiceClient:
             try:
                 async with asyncio.timeout(3.0):
                     await connection._moved.wait()
-            except TimeoutError as e:
+            except TimeoutError:
                 connection._moving_until = 0.0
                 reason: str = explain_refusal(self._bot, connection._guild_id, channel_id)
                 error: str = f"Discord didn't move the bot to the channel. {reason}"
 
-                raise GatewayError(error) from e
+                raise GatewayError(error) from None
 
         if self._connections.get(connection._guild_id) is not connection:
             error: str = "Disconnected before the bot was moved"
