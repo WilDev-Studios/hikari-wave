@@ -7,7 +7,7 @@
 | `BufferAudioSource(data)` | Audio that you already have in memory |
 | `YouTubeAudioSource("https://...")` | A YouTube video or livestream |
 
-All of them take a `name`, `volume`, `bitrate`, and `channels`. The first three also take a `duration`, which `player.remaining` and `player.progress` need. YouTube finds it by itself.
+All of them take a `name`, `volume`, `bitrate`, and `channels`. The first three also take a `duration`, which `player.remaining` and `player.progress` need. YouTube finds it by itself, along with the `title`, `channel`, and `thumbnail`. To get those before the video plays, use `await source.resolve_metadata()`.
 
 ## Your own source
 
@@ -36,3 +36,5 @@ class LibraryAudioSource(hikariwave.AudioSource):
 `resolve` is called right before the audio is needed, which can be up to 20 seconds before it plays. So it's the best place to look up links that expire.
 
 `refresh` is `True` if the last link was refused, even partway through a song. Get a new one then, instead of returning the same again. The song continues where it stopped.
+
+If there's nothing to play, raise a `hikariwave.SourceError` that says why. The audio is skipped, and your reason is in the console and in `AudioErrorEvent`.

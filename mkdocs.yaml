@@ -74,7 +74,9 @@ nav:
     - Music Bot: pages/guides/music-bot.md
     - Recording Speech: pages/guides/recording.md
     - Audio Sources: pages/guides/sources.md
+    - Events: pages/guides/events.md
     - Hosting: pages/guides/hosting.md
+    - Common Problems: pages/guides/problems.md
   - API Reference:
     - Index: pages/api/index.md
     - hikariwave.audio:
