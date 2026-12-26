@@ -47,6 +47,7 @@ __all__ = (
     "Result",
     "ResultReason",
     "ServerError",
+    "SourceError",
     "URLAudioSource",
     "VoiceClient",
     "VoiceConnection",
@@ -116,5 +117,6 @@ from hikariwave.internal import (
     Result,
     ResultReason,
     ServerError,
+    SourceError,
     WaveError,
 )

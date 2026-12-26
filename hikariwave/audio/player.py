@@ -307,7 +307,8 @@ class AudioPlayer:
             return False
 
         if self._store.is_empty:
-            logger.error("Skipping audio that couldn't be played")
+            name: str = self._current.name or type(self._current).__name__
+            logger.error("Skipping `%s`: %s", name, self._store._error or "It has no audio")
 
             self._connection._client._event_factory.emit(
                 AudioErrorEvent,

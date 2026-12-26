@@ -19,6 +19,7 @@ from hikariwave.audio.transcode import (
 from hikariwave.internal.constants import Audio
 from hikariwave.internal.dev import log_exception
 from hikariwave.internal.download import DownloadRefusedError
+from hikariwave.internal.error import SourceError
 
 if TYPE_CHECKING:
     from hikariwave.audio.store import FrameStore
@@ -369,8 +370,8 @@ class FFmpegWorker:
                     self._has_slot = False
                     self._slots.release()
 
-        error: str = f"FFmpeg couldn't get any audio from this source after {MAX_RETRIES} attempts"
-        raise RuntimeError(error) from last_error
+        error: str = f"No audio could be read from it ({last_error})"
+        raise SourceError(error) from last_error
 
     async def stop(self) -> None:
         """
@@ -433,10 +434,8 @@ class FFmpegPool:
             except Exception as e:
                 log_exception(e)
 
-                if isinstance(e, FileNotFoundError):
-                    logger.error(e)
-                else:
-                    logger.exception("FFmpeg worker crashed")
+                if not isinstance(e, (FileNotFoundError, SourceError)):
+                    logger.exception("Unexpected error while reading audio")
 
                 if generation == store._generation:
                     store._error = e
