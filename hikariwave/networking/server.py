@@ -307,9 +307,6 @@ class VoiceServer:
             if opus is None:
                 return
 
-            if opus is None:
-                return
-
             buffer: dict[int, tuple[int, bytes]] = self._buffers.setdefault(ssrc, {})
             buffer[seq] = (timestamp, opus)
 
