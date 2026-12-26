@@ -167,6 +167,9 @@ class VoiceClient:
         if bot.is_alive and bot.get_me():
             self.__accept()
 
+    def __repr__(self) -> str:
+        return f"VoiceClient(connections={list(self._connections.values())!r})"
+
     def __accept(self) -> None:
         if self._accepting:
             return

@@ -199,6 +199,9 @@ class BufferConfig:
         self._mode: BufferMode = mode
         self._duration: int | None = duration
 
+    def __repr__(self) -> str:
+        return f"BufferConfig(mode={self._mode.name}, duration={self._duration})"
+
     @property
     def duration(self) -> int | None:
         """If provided, the amount of seconds of audio each buffer cache file contains."""
@@ -258,6 +261,9 @@ class EncoderConfig:
         self._max_core: int = max_per_core
         self._max_total: int = max_total
         self._path: str = path
+
+    def __repr__(self) -> str:
+        return f"EncoderConfig(max_per_core={self._max_core}, max_total={self._max_total}, path={self._path!r})"
 
     @property
     def max_per_core(self) -> int:
@@ -380,6 +386,9 @@ class Config:
         self._max_queue: int | None = max_queue
         self._record: bool = record
         self._volume: float | int | str = validate_volume(volume)
+
+    def __repr__(self) -> str:
+        return f"Config({', '.join(f'{slot[1:]}={getattr(self, slot)!r}' for slot in self.__slots__)})"
 
     @property
     def bitrate(self) -> str:

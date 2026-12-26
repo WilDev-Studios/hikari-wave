@@ -164,6 +164,9 @@ class AudioPlayer:
 
         self._lock: asyncio.Lock = asyncio.Lock()
 
+    def __repr__(self) -> str:
+        return f"AudioPlayer(state={self._state.name}, current={self._current!r}, queued={len(self._queue)})"
+
     def __add_history(self, source: AudioSource) -> None:
         self._history.append(source)
 

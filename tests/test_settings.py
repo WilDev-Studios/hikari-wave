@@ -5,6 +5,7 @@ from __future__ import annotations
 from fakes import CHANNEL_ID, GUILD_ID, FakeSource, make_client, until
 from hikariwave.audio import ffmpeg as ffmpeg_module
 from hikariwave.audio.ffmpeg import FFmpegProcess, FFmpegWorker
+from hikariwave.audio.source import AudioSource, BufferAudioSource, URLAudioSource
 from hikariwave.config import BufferConfig, BufferMode, Config, EncoderConfig
 from hikariwave.internal.result import ResultReason
 
@@ -130,6 +131,27 @@ def test_player_volume_is_the_one_in_use(server):
         connection.player.set_volume(None)
         connection.set_config(Config(volume=0.25))
         assert connection.player.volume == 0.25
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
+
+def test_objects_print_nicely(server):
+    class Custom(AudioSource):
+        def __init__(self):
+            pass
+
+    assert repr(Custom()) == "Custom(name=None, duration=None)"
+    assert repr(BufferAudioSource(b"audio", 5.0, name="Song")) == "BufferAudioSource(name='Song', duration=5.0)"
+    assert repr(Config()).startswith("Config(bitrate='96k', buffer=BufferConfig(mode=MEMORY, duration=None), channels=2")
+
+    # Links can be private
+    assert "example" not in repr(URLAudioSource("https://example.com/secret"))
+
+    async def run():
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        assert repr(client) == "VoiceClient(connections=[VoiceConnection(guild_id=1, channel_id=2, state=CONNECTED)])"
+        assert repr(connection.player) == "AudioPlayer(state=IDLE, current=None, queued=0)"
         await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
