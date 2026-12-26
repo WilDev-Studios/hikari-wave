@@ -16,13 +16,8 @@ __all__ = (
 
 def validate_content(content: object, name: str, expected: tuple[object]) -> type:
     if not isinstance(content, expected):
-        if len(expected) == 1:
-            error: str = f"Provided {name} must be `{expected}`"
-        elif len(expected) == 2:
-            error: str = f"Provided {name} must be `{expected[0]}` or `{expected[1]}`"
-        else:
-            types: list[str] = [f"`{type_.__name__}`" for type_ in expected]
-            error: str = f"Provided {name} must be " + ", ".join(types[:-1]) + f", or {types[-1]}"
+        types: str = ", ".join(f"`{type_.__name__}`" for type_ in expected)
+        error: str = f"Provided {name} must be {types}, not `{type(content).__name__}`"
 
         raise TypeError(error)
 

@@ -9,7 +9,7 @@ import time
 
 from fakes import CHANNEL_ID, GUILD_ID, make_client
 from hikariwave.audio.ffmpeg import FFmpegPool
-from hikariwave.audio.source import URLAudioSource, YouTubeAudioSource
+from hikariwave.audio.source import FileAudioSource, URLAudioSource, YouTubeAudioSource
 from hikariwave.audio.source import youtube as youtube_module
 from hikariwave.internal.error import SourceError
 from hikariwave.utils import youtube as utils_module
@@ -291,3 +291,15 @@ def test_youtube_errors_are_readable(server, caplog, monkeypatch, message, expec
         await client.disconnect(guild_id=GUILD_ID)
 
     asyncio.run(run())
+
+def test_files_can_be_paths(tmp_path):
+    path = tmp_path / "song.mp3"
+    path.write_bytes(b"audio")
+    assert FileAudioSource(path) == FileAudioSource(str(path))
+    assert FileAudioSource(path).filepath == str(path)
+
+    with pytest.raises(FileNotFoundError):
+        FileAudioSource(tmp_path / "missing.mp3")
+
+    with pytest.raises(TypeError, match="filepath must be `str`, not `int`"):
+        FileAudioSource(5)
