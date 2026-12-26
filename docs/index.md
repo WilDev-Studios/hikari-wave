@@ -27,7 +27,7 @@ No separate software. No complex setup. Just voice.
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Help/Contact](#help-and-contact)
-- [Versioning/Stability Policy](#versioning--stability-policy)
+- [Versioning/Stability Policy](#versioning-stability-policy)
 
 ## Features
 
@@ -48,6 +48,12 @@ pip install hikari-wave
 On Windows and Linux (64-bit), that's all you need for every [supported format](#supported-formats).
 On macOS, or for other formats, also install [FFmpeg](https://ffmpeg.org/download.html).
 
+This page describes the newest version. If it's still a pre-release (like `0.9.0a1`), install that version by name:
+
+```bash
+pip install "hikari-wave>=0.9.0a1"
+```
+
 ### YouTube Support
 
 ```bash
@@ -58,30 +64,30 @@ You'll also need [Deno](https://deno.com). Without it, some YouTube audio can't 
 
 ## Quick Start
 
-Create a basic voice client bot:
+This bot joins and plays `test.mp3` when you join a voice channel:
 
 ```python
 import hikari
 import hikariwave
 
+
 bot = hikari.GatewayBot("TOKEN")
 voice = hikariwave.VoiceClient(bot)
+
+@bot.listen()
+async def on_join(event: hikariwave.MemberJoinEvent) -> None:
+    if event.get_connection():
+        return  # Already in a voice channel
+
+    connection = await voice.connect(event.guild_id, event.channel_id)
+    await connection.player.play(hikariwave.FileAudioSource("test.mp3"))
 
 bot.run()
 ```
 
-Connect to a channel and play audio when you join a channel:
+The bot needs the `View Channel`, `Connect`, and `Speak` permissions.
 
-```python
-@bot.listen()
-async def on_join(event: hikariwave.MemberJoinEvent):
-    connection = await voice.connect(event.guild_id, event.channel_id)
-    source = hikariwave.FileAudioSource("test.mp3")
-
-    await connection.player.play(source)
-```
-
-That's it.
+That's it. Next, make a complete [music bot](pages/guides/music-bot.md), or see [common problems](pages/guides/problems.md) if something doesn't work.
 
 ## Implemented Features
 
