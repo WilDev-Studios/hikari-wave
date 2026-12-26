@@ -9,14 +9,14 @@ For full details, click a specific version.
 
 ## 0.9.0 (UNRELEASED)
 
-- All events now have `get_connection()` access the relevant connection, if any.
-- `MemberSpeechEvent` exposes `to_source()` which converts the audio to a playable source.
-- `VoiceConnection`.`members` field is a live view of other members in the channel.
-- Client `connect()` no longer deafens the bot by default if `record` is enabled.
-- Client `move()` retains the bot's muted and deafened state unless overwritten.
-- Opus audio in Ogg and WebM now plays without FFmpeg, unless volume, bitrate, or channels are changed.
-- Files/buffers in guaranteed formats now play with FFmpeg on Windows and Linux (64-bit).
-- Miscellaneous fixes.
+- Every guaranteed format, YouTube, web radio, and livestreams now play without FFmpeg on Windows and Linux (64-bit).
+- Players can seek, repeat, insert, move, and wait for audio, and change the volume while it plays.
+- The next audio in queue loads early, so it starts right away.
+- Connections can be moved while audio keeps playing, muted, and used in Stage channels.
+- Events have `get_connection()`, and say why audio ended or couldn't be played.
+- Errors explain what's wrong, like a missing permission or intent.
+- New guides, including a complete music bot.
+- Many fixes for players, reconnecting, recording, and encryption.
 
 [View pre-release changelog ->](0.9.0.md)
 
