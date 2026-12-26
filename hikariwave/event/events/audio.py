@@ -66,12 +66,12 @@ class AudioErrorEvent(AudioEvent):
 class AudioMediaEvent(AudioEvent):
     """
     Dispatched when an audio's media source is resolved and ready to use.
-    Only works with sources that, if available, pass the `connection` parameter.
+    Only for `YouTubeAudioSource`: when it's played, or earlier if it was created with a `connection`.
     """
 
 @dataclass(frozen=True, init=False, slots=True)
 class AudioMetadataEvent(AudioEvent):
     """
     Dispatched when an audio's metadata is resolved and ready to use.
-    Only works with sources that, if available, pass the `connection` parameter.
+    Only for `YouTubeAudioSource`: when it's played, or earlier if it was created with a `connection`.
     """

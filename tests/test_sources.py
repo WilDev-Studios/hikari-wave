@@ -13,7 +13,7 @@ from hikariwave.audio.source import FileAudioSource, URLAudioSource, YouTubeAudi
 from hikariwave.audio.source import youtube as youtube_module
 from hikariwave.internal.error import SourceError
 from hikariwave.utils import youtube as utils_module
-from hikariwave.utils.youtube import YouTube, YouTubeSearchResult
+from hikariwave.utils.youtube import YouTube, YouTubePartialVideo, YouTubeSearchResult
 
 
 class FakeYouTube:
@@ -303,3 +303,31 @@ def test_files_can_be_paths(tmp_path):
 
     with pytest.raises(TypeError, match="filepath must be `str`, not `int`"):
         FileAudioSource(5)
+
+def test_youtube_details_are_easy_to_get(server, monkeypatch):
+    info = {"url": "file.mp3", "title": "Title", "channel": "Channel", "thumbnails": [{"url": "small"}, {"url": "big"}]}
+    monkeypatch.setattr(FakeYouTube, "extract_info", lambda *_: info)
+
+    async def run():
+        source = YouTubeAudioSource("https://youtu.be/a")
+        assert (source.name, source.title, source.channel, source.thumbnail) == (None, None, None, None)
+
+        await source.resolve_metadata()
+        assert (source.name, source.title, source.channel, source.thumbnail) == ("Title", "Title", "Channel", "big")
+        assert YouTubeAudioSource("https://youtu.be/a", name="Name").name == "Name"
+
+        video = YouTubePartialVideo({"url": "https://youtu.be/b", "title": "Video", "duration": 5.0})
+        assert video.to_source() == YouTubeAudioSource("https://youtu.be/b")
+        assert (video.to_source().name, video.to_source().duration) == ("Video", 5.0)
+
+        # Playing it is enough to get its events
+        client = await make_client()
+        connection = await client.connect(GUILD_ID, CHANNEL_ID)
+        client._ffmpeg = FFmpegPool(1, 1)
+        await connection.player.play(YouTubeAudioSource("https://youtu.be/a"))
+        await connection.player.wait()
+
+        assert {"AudioMediaEvent", "AudioMetadataEvent"} <= set(client._bot.names())
+        await client.disconnect(guild_id=GUILD_ID)
+
+    asyncio.run(run())
