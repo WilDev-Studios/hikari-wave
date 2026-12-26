@@ -320,6 +320,12 @@ class AudioPlayer:
             )
             return False
 
+        if self._connection._is_suppressed:
+            logger.warning(
+                "Nobody can hear the bot, since it isn't allowed to speak. "
+                "It needs the `Speak` permission, or `become_speaker()` in a Stage channel"
+            )
+
         self._is_loading = False
         self._state = AudioPlaybackState.PLAYING
         await self._connection._gateway.set_speaking(True, self._priority)
