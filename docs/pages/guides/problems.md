@@ -52,7 +52,7 @@ If that's not it, the computer or its connection may be too slow.
 
 ### `This audio needs FFmpeg`
 
-Some audio still needs it, mostly on macOS. [Hosting](hosting.md#what-you-need) shows when.
+Some audio still needs it. [Hosting](hosting.md#what-you-need) shows when.
 
 ## YouTube
 

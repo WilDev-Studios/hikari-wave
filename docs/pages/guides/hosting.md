@@ -2,11 +2,11 @@
 
 ## What you need
 
-| | Windows and Linux (64-bit) | macOS |
-|---|---|---|
-| [Supported formats](../../index.md#supported-formats) | Nothing | [FFmpeg](https://ffmpeg.org/download.html) |
-| Other formats, like AAC+ on some radio stations | FFmpeg | FFmpeg |
-| YouTube | [Deno](https://deno.com) | Deno and FFmpeg |
+| For | On Windows, macOS 11+, and Linux (64-bit) |
+|---|---|
+| [Supported formats](../../index.md#supported-formats) | Nothing |
+| Other formats, like AAC+ on some radio stations | [FFmpeg](https://ffmpeg.org/download.html) |
+| YouTube | [Deno](https://deno.com) |
 
 If FFmpeg isn't in your `PATH`, say where it is:
 

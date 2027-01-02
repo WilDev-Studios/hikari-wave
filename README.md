@@ -46,8 +46,8 @@ No separate software. No complex setup. Just voice.
 pip install hikari-wave
 ```
 
-On Windows and Linux (64-bit), that's all you need for every [supported format](#supported-formats).
-On macOS, or for other formats, also install [FFmpeg](https://ffmpeg.org/download.html).
+On Windows, macOS, and Linux (64-bit), that's all you need for every [supported format](#supported-formats).
+For other formats, also install [FFmpeg](https://ffmpeg.org/download.html).
 
 ### YouTube Support
 
