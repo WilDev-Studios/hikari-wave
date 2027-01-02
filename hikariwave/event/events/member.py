@@ -1,13 +1,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import (
+    TYPE_CHECKING,
+    Literal,
+)
 
 import hikari
 
 from hikariwave.event.events.base import WaveEvent
 from hikariwave.internal.constants import Audio
+from hikariwave.internal.error import ClientError
 from hikariwave.internal.ogg import opus_to_ogg
+
+try:
+    from hikariwave_codec import decode
+except ImportError:
+    decode = None
 
 if TYPE_CHECKING:
     from hikariwave.audio.source import BufferAudioSource
@@ -80,6 +89,41 @@ class MemberSpeechEvent(MemberEvent):
     def ogg(self) -> bytes:
         """The audio emitted from this member as the contents of an `.ogg` file, converted on each access."""
         return opus_to_ogg(self.opus)
+
+    def to_pcm(
+        self,
+        *,
+        rate: Literal[8_000, 12_000, 16_000, 24_000, 48_000] = 48_000,
+        channels: Literal[1, 2] = 2,
+    ) -> bytes:
+        """
+        Convert this speech to raw audio, like speech recognition needs.
+
+        Parameters
+        ----------
+        rate : int
+            The sample rate, which is `8000`, `12000`, `16000`, `24000`, or `48000`.
+        channels : int
+            `1` for mono or `2` for stereo.
+
+        Returns
+        -------
+        bytes
+            Signed 16-bit samples in little-endian order, with the channels interleaved.
+
+        Raises
+        ------
+        ClientError
+            If `hikari-wave-codec` isn't available for this system.
+        ValueError
+            If `rate` or `channels` isn't one of these.
+        """
+
+        if decode is None:
+            error: str = "Converting speech to PCM needs `hikari-wave-codec`"
+            raise ClientError(error)
+
+        return decode(self.opus, rate=rate, channels=channels)
 
     def to_source(self) -> BufferAudioSource:
         """

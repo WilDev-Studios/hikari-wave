@@ -37,6 +37,18 @@ bot.run()
 - **Each member is recorded separately**, even if they speak at the same time.
 - `event.opus` has the raw Opus packets, each containing 20 milliseconds.
 
+## Recognizing speech
+
+Speech recognition usually needs raw audio instead of a file, often at 16,000 Hz with one channel:
+
+```python
+@bot.listen()
+async def on_speech(event: hikariwave.MemberSpeechEvent) -> None:
+    pcm = event.to_pcm(rate=16_000, channels=1)
+```
+
+The samples are signed 16-bit integers. Recognizing them takes a while, so do that with `asyncio.to_thread`.
+
 ## Repeating what someone said
 
 `to_source()` turns the speech into audio that a player can play:
