@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 __all__ = (
     "AudioPlaybackState",
     "AudioPlayer",
+    "Effect",
     "LoopMode",
     "QueuedAudio",
 )
@@ -63,6 +64,16 @@ class AudioPlaybackState(IntEnum):
     """Audio playback is ongoing."""
     STOPPING  = 4
     """Audio playback is being halted."""
+
+class Effect(IntEnum):
+    """What happens to the current audio while a sound effect plays."""
+
+    NONE      = 0
+    """It keeps playing at the same volume."""
+    SOFTEN    = 1
+    """It keeps playing, but quieter."""
+    INTERRUPT = 2
+    """It waits, and continues from the same position afterwards."""
 
 class LoopMode(IntEnum):
     """What an audio player repeats."""
@@ -98,12 +109,16 @@ ACTIVE: tuple[AudioPlaybackState, ...] = (
     AudioPlaybackState.PLAYING,
 )
 
+SOFT_VOLUME: float = 0.3
+SOFT_STEP: float = 0.07
+
 class AudioPlayer:
     """Audio playback system."""
 
     __slots__ = (
         "_connection", "_store",
         "_spare", "_preloaded", "_preload_encoders",
+        "_effects", "_effect", "_effect_encoders", "_effect_task", "_softness", "_is_sending",
         "_current", "_nonce", "_sequence", "_timestamp", "_frames", "_last_sent",
         "_volume", "_volume_filter", "_priority",
         "_state", "_is_loading", "_is_rewinding", "_player_task",
@@ -131,6 +146,13 @@ class AudioPlayer:
         self._spare: FrameStore = FrameStore(self._connection, '2')
         self._preloaded: QueuedAudio | None = None
         self._preload_encoders: set[asyncio.Task[None]] = set()
+
+        self._effects: FrameStore = FrameStore(self._connection, '3')
+        self._effect: Effect | None = None
+        self._effect_encoders: set[asyncio.Task[None]] = set()
+        self._effect_task: asyncio.Task[None] | None = None
+        self._softness: float = 1.0
+        self._is_sending: bool = False
 
         self._current: AudioSource | None = None
         self._nonce: int = secrets.randbelow(Audio.BIT_32U)
@@ -175,11 +197,11 @@ class AudioPlayer:
         while limit is not None and len(self._history) > limit:
             self._history.popleft()
 
-    def __adjust_volume(self, opus: bytes) -> bytes:
-        volume: float = get_scale(self._get_volume(self._current))
+    def __adjust_volume(self, opus: bytes, effect: bytes | None) -> bytes:
+        volume: float = get_scale(self._get_volume(self._current)) * self.__soften()
 
         if self._volume_filter is None:
-            if VolumeFilter is None or volume == self._store._volume:
+            if VolumeFilter is None or (volume == self._store._volume and effect is None):
                 return opus
 
             self._volume_filter = VolumeFilter(
@@ -190,10 +212,25 @@ class AudioPlayer:
         self._volume_filter.volume = volume / self._store._volume
 
         try:
-            return self._volume_filter.process(opus)
+            return self._volume_filter.process(opus, effect)
         except UnsupportedAudioError as e:
             log_exception(e)
-            return opus
+            return effect or opus
+
+    async def __drop_effect(self) -> None:
+        tasks: list[asyncio.Task[None]] = list(self._effect_encoders)
+        if self._effect_task:
+            tasks.append(self._effect_task)
+
+        for task in tasks:
+            task.cancel()
+
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+        self._effect = None
+        self._effect_encoders = set()
+        self._effect_task = None
+        await self._effects.clear()
 
     async def __drop_preload(self) -> None:
         for encoder in self._preload_encoders:
@@ -256,6 +293,54 @@ class AudioPlayer:
             AudioPlaybackState.PLAYING: ResultReason.PLAYING,
         }.get(self._state, ResultReason.INVALID)
 
+    async def __next_effect(self) -> bytes | None:
+        if self._effect is None:
+            return None
+
+        if self._effects.is_empty:
+            self._effect = None
+            return None
+
+        return await self._effects.fetch_frame() if self._effects.is_ready else None
+
+    async def __play_effect(self, source: AudioSource, effect: Effect) -> None:
+        await self._effects.wait(frames=5)
+
+        if self._effects.is_empty:
+            name: str = source.name or type(source).__name__
+            logger.error("Skipping sound effect '%s': %s", name, self._effects._error or "It has no audio")
+
+            self._connection._client._event_factory.emit(
+                AudioErrorEvent,
+                audio=source,
+                channel_id=self._connection._channel_id,
+                error=self._effects._error,
+                guild_id=self._connection._guild_id,
+                origin=AudioOrigin.EFFECT,
+            )
+            return
+
+        self._effect = effect
+
+        if not self._is_sending:
+            await self._connection._gateway.set_speaking(True, self._priority)
+
+        target: float = time.perf_counter()
+
+        while self._effect is not None:
+            if not self._is_sending:
+                await self._connection._online.wait()
+
+                opus: bytes | None = await self.__next_effect()
+                if opus is not None and not self._connection._mute:
+                    await self.__send_opus(opus)
+
+            now: float = time.perf_counter()
+            target = max(target + Audio.FRAME_LENGTH / 1000, now - Audio.FRAME_LENGTH / 1000)
+            await asyncio.sleep(target - now)
+
+        await self.__stop_speaking()
+
     async def __play_queue(self) -> None:
         try:
             while True:
@@ -299,8 +384,7 @@ class AudioPlayer:
                 if not self._is_rewinding:
                     self.__finish(finished)
 
-                await self.__send_silence()
-                await self._connection._gateway.set_speaking(False)
+                await self.__stop_speaking()
 
                 self.__emit_end(self._end_reason)
                 self.__set_ended()
@@ -364,20 +448,29 @@ class AudioPlayer:
         start_time: float | None = None
         MAX_DRIFT: float = 0.050
 
+        if self._effect is None:
+            self._softness = 1.0
+
         while True:
             if not self._event_pause.is_set():
+                self._is_sending = False
                 await self._event_pause.wait()
                 start_time = None
 
             if not self._connection._online.is_set():
+                self._is_sending = False
                 await self._connection._online.wait()
                 start_time = None
 
             if self._state == AudioPlaybackState.STOPPING:
                 break
 
-            opus: bytes = await self._store.fetch_frame()
-            if opus is None:
+            self._is_sending = True
+            effect: bytes | None = await self.__next_effect()
+            is_interrupted: bool = self._effect is Effect.INTERRUPT
+
+            opus: bytes | None = effect if is_interrupted else await self._store.fetch_frame()
+            if opus is None and not is_interrupted:
                 break
 
             if self._has_seeked:
@@ -388,14 +481,17 @@ class AudioPlayer:
             if start_time is None:
                 start_time = time.perf_counter() - (self._frames * frame_duration)
 
-            if not self._connection._mute:
+            if opus is not None and not self._connection._mute:
                 muted_frames = 0
-                await self.__send_opus(self.__adjust_volume(opus))
+                await self.__send_opus(opus if is_interrupted else self.__adjust_volume(opus, effect))
             elif muted_frames < 5:
                 muted_frames += 1
                 await self.__send_opus(Audio.SILENCE)
 
-            self._frames += 1
+            if is_interrupted:
+                start_time += frame_duration
+            else:
+                self._frames += 1
 
             now: float    = time.perf_counter()
             target: float = start_time + (self._frames * frame_duration)
@@ -429,6 +525,8 @@ class AudioPlayer:
                 )
 
                 await self.__preload()
+
+        self._is_sending = False
 
         return True
 
@@ -510,9 +608,10 @@ class AudioPlayer:
 
         self.__emit_end(self._end_reason)
 
-        for encoder in self._encoders:
+        for encoder in self._encoders - self._effect_encoders:
             encoder.cancel()
 
+        self._is_sending = False
         self._current = None
         self._preloaded = None
         self.__set_ended()
@@ -521,7 +620,7 @@ class AudioPlayer:
         self._state = AudioPlaybackState.STOPPING
         self._end_reason = reason
 
-        for encoder in self._encoders - self._preload_encoders:
+        for encoder in self._encoders - self._preload_encoders - self._effect_encoders:
             encoder.cancel()
 
         await self._store.store_frame(None, self._store._generation)
@@ -537,6 +636,25 @@ class AudioPlayer:
                 self._timestamp = (self._timestamp + missed * Audio.SAMPLES_PER_FRAME) & Audio.BIT_32U
 
         self._last_sent = now
+
+    def __soften(self) -> float:
+        target: float = SOFT_VOLUME if self._effect is Effect.SOFTEN else 1.0
+
+        if self._softness < target:
+            self._softness = min(target, self._softness + SOFT_STEP)
+        else:
+            self._softness = max(target, self._softness - SOFT_STEP)
+
+        return self._softness
+
+    async def __stop_speaking(self) -> None:
+        if self._effect is not None or self._is_sending:
+            return
+
+        await self.__send_silence()
+
+        if self._effect is None and not self._is_sending:
+            await self._connection._gateway.set_speaking(False)
 
     async def add_queue(
         self,
@@ -796,8 +914,8 @@ class AudioPlayer:
             self._event_pause.clear()
 
             if not self._is_loading:
-                await self.__send_silence()
-                await self._connection._gateway.set_speaking(False)
+                self._is_sending = False
+                await self.__stop_speaking()
 
         return Result.succeeded()
 
@@ -841,6 +959,63 @@ class AudioPlayer:
                 await self.__skip(AudioEndReason.REPLACED)
             else:
                 self.__ensure_loop()
+
+        return Result.succeeded()
+
+    async def play_sfx(
+        self,
+        source: AudioSource,
+        effect: Effect = Effect.SOFTEN,
+    ) -> Result:
+        """
+        Play a sound effect, without changing the queue or history.
+        It also plays when nothing else does, or while the player is paused.
+        Only one plays at a time, so this replaces the last one.
+
+        Parameters
+        ----------
+        source : AudioSource
+            The sound effect to play.
+        effect : Effect
+            What happens to the current audio in the meantime.
+            Without `hikari-wave-codec`, this is always `INTERRUPT`.
+
+        Returns
+        -------
+        Result
+            The operation's return result.
+
+        Raises
+        ------
+        TypeError
+            - If `source` is not `AudioSource`.
+            - If `effect` is not `Effect`.
+        """
+
+        if not isinstance(source, AudioSource):
+            error: str = "Provided source must be `AudioSource`"
+            raise TypeError(error)
+
+        if not isinstance(effect, Effect):
+            error: str = "Provided effect must be `Effect`"
+            raise TypeError(error)
+
+        if VolumeFilter is None:
+            effect = Effect.INTERRUPT
+
+        async with self._lock:
+            if self._is_closed:
+                return Result.failed(ResultReason.DISCONNECTED)
+
+            await self.__drop_effect()
+
+            running: set[asyncio.Task[None]] = set(self._encoders)
+            await self._connection._client._ffmpeg.submit(source, self._effects)
+            self._effect_encoders = self._encoders - running
+
+            self._effect_task = self._connection._client._tasks.create(
+                self.__play_effect(source, effect), name="player_effect",
+            )
 
         return Result.succeeded()
 
@@ -1042,7 +1217,7 @@ class AudioPlayer:
             ahead: int = frame - self._frames
 
             if ahead < 0 or not self._store.skip(ahead):
-                for encoder in self._encoders - self._preload_encoders:
+                for encoder in self._encoders - self._preload_encoders - self._effect_encoders:
                     encoder.cancel()
 
                 await self._store.clear()
@@ -1201,7 +1376,7 @@ class AudioPlayer:
 
     async def stop(self) -> Result:
         """
-        Stop all audio playback.
+        Stop all audio playback, including sound effects.
 
         Returns
         -------
@@ -1229,9 +1404,11 @@ class AudioPlayer:
             self._frames = 0
             self._event_pause.set()
             self._state = AudioPlaybackState.IDLE
+            self._is_sending = False
 
             await self._store.clear()
             await self.__drop_preload()
+            await self.__drop_effect()
 
             self.__emit_end(reason)
 

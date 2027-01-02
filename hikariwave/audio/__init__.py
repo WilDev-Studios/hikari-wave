@@ -1,6 +1,7 @@
 from hikariwave.audio.player import (
     AudioPlaybackState,
     AudioPlayer,
+    Effect,
     LoopMode,
     QueuedAudio,
 )
@@ -18,6 +19,7 @@ __all__ = (
     "AudioPlaybackState",
     "AudioPlayer",
     "AudioSource",
+    "Effect",
     "BufferAudioSource",
     "FileAudioSource",
     "LoopMode",

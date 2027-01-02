@@ -311,6 +311,15 @@ class FrameStore:
         frames: int = self._live_buffer.qsize() + self._backlog_frames
         return self._eos_written and frames <= ENDING_SECONDS * self._frames_per_second
 
+    @property
+    def is_ready(self) -> bool:
+        """If the next frame can be fetched without waiting."""
+
+        if self._is_disk:
+            self._refill()
+
+        return not self._live_buffer.empty()
+
     def skip(self, frames: int) -> bool:
         """
         Skip the next frames, including ones that haven't been stored yet.

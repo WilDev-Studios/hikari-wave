@@ -32,6 +32,8 @@ class AudioOrigin(IntEnum):
     """Audio playing from player queue."""
     LOOP    = 3
     """Audio playing again, because of the player's loop mode."""
+    EFFECT  = 4
+    """A sound effect, i.e. `play_sfx()`."""
 
 class VoiceWarningType(IntEnum):
     """A type of voice warning."""

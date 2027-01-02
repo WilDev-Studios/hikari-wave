@@ -153,7 +153,7 @@ class FFmpegWorker:
 
             volume: float | str = connection._player._get_volume(source)
 
-            if VolumeFilter is not None and get_scale(volume) < 0.1:
+            if VolumeFilter is not None and get_scale(volume) < 0.1 and store is not connection._player._effects:
                 volume = 1.0
 
             store._volume = get_scale(volume)
