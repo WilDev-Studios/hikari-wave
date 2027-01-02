@@ -7,6 +7,12 @@ For full details, click a specific version.
     If you ever come across an issue during our `alpha`/`beta` stage, **please** notify us ASAP.
     We want to weed out as much issues as possible before our `1.0.0` release.
 
+## 0.10.0 (UNRELEASED)
+
+- Player `play_sfx()` to play sound effects over, or instead of, current audio.
+- `MemberSpeechEvent`.`to_pcm()` to convert speech to raw audio.
+- macOS now plays all guaranteed formats without FFmpeg.
+
 ## 0.9.0 (December 26th, 2026)
 
 - Every guaranteed format, YouTube, web radio, and livestreams now play without FFmpeg on Windows and Linux (64-bit).
