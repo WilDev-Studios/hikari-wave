@@ -156,6 +156,23 @@ await connection.player.wait()
 await connection.disconnect()
 ```
 
+## Sound effects
+
+`play_sfx()` plays over the current audio, without touching the queue:
+
+```python
+ding = hikariwave.FileAudioSource("ding.wav", volume=0.5)
+await player.play_sfx(ding, hikariwave.Effect.SOFTEN)
+```
+
+| Effect | The current audio |
+|--------|-------------------|
+| `NONE` | Keeps playing at the same volume |
+| `SOFTEN` | Gets quieter until the sound effect ends, which is the default |
+| `INTERRUPT` | Waits, then continues from the same position |
+
+Only one sound effect plays at a time, so a new one replaces the last. It also plays while the player is paused, or when nothing else is playing.
+
 ## Stage channels
 
 Bots join the audience of a Stage channel, where nobody can hear them. Become a speaker first:
